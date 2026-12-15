@@ -83,6 +83,8 @@ export interface PrTemplateValueInput {
     filesChanged?: string[];
     /** Rendered review digest section; empty when the run has no diff. */
     digest?: string;
+    /** Epic plan name, for the `epic_title` section. */
+    planName?: string;
 }
 
 function codeSpan(text: string): string {
@@ -116,7 +118,7 @@ export function buildPrTemplateValues(input: PrTemplateValueInput): PrTemplateVa
         digest: (input.digest ?? '').trim(),
         session_id: input.sessionId ?? '',
         repository: input.repository ?? '',
-        plan_name: '',
+        plan_name: (input.planName ?? '').replace(/\s+/g, ' ').trim(),
     };
     return Object.fromEntries(Object.entries(values).map(([name, value]) => [name, redactSecrets(value)])) as PrTemplateValues;
 }

@@ -394,7 +394,7 @@ export function composeWithRepositoryTemplate(pieces: readonly PrBodyPiece[], re
 }
 
 /**
- * Render the title section; an empty result keeps the default title. `redact`
+ * Render the title section (or `epic_title` via `section`); an empty result keeps the default title. `redact`
  * runs on the whole rendered title before truncation, so a secret split by the
  * length limit is still recognized.
  */
