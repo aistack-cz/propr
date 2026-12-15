@@ -13,7 +13,7 @@ import {
 } from '../config/mergeConflictSettings.js';
 import { getIssueQueue } from '../queue/taskQueue.js';
 import { getMergeConflictAttemptsKey, getMergeConflictIdempotencyKey } from '../utils/constants.js';
-import { findPlanEpicPullRequest, type EpicPullRequestCandidate, type PlanEpicPullRequest } from './epicPullRequestOwnership.js';
+import { epicCandidateOf, findPlanEpicPullRequest, type EpicPullRequestCandidate, type PlanEpicPullRequest } from './epicPullRequestOwnership.js';
 import type { MergeConflictJobData } from '../queue/taskQueue.types.js';
 
 export { CONFLICT_PUSH_DEBOUNCE_MS, debounceConflictPush } from './mergeConflictPushDebounce.js';
@@ -67,14 +67,6 @@ export interface ConflictPullRequest {
     labels?: unknown;
     head: { ref: string; sha: string; repo?: { full_name?: string } | null };
     base: { ref: string; sha: string; repo?: { default_branch?: string | null } | null };
-}
-
-/** The fields of a pull request that identify it as a plan's epic pull request. */
-export function epicCandidateOf(pr: ConflictPullRequest): EpicPullRequestCandidate {
-    return {
-        number: pr.number, headBranch: pr.head.ref, headRepository: pr.head.repo?.full_name,
-        baseBranch: pr.base.ref, defaultBranch: pr.base.repo?.default_branch ?? null,
-    };
 }
 
 export interface MergeConflictRedis {
@@ -145,10 +137,7 @@ async function defaultHasTaskForPullRequest(repository: string, prNumber: number
  * Human pull requests have none of these and stay untouched.
  */
 export async function isProprManagedPullRequest(
-    options: {
-        repository: string; prNumber: number; labels: unknown;
-        epic?: EpicPullRequestCandidate; epicPullRequest?: PlanEpicPullRequest | null;
-    },
+    options: { repository: string; prNumber: number; labels: unknown; epic?: EpicPullRequestCandidate; epicPullRequest?: PlanEpicPullRequest | null },
     deps: MergeConflictDetectionDeps = {}
 ): Promise<boolean> {
     const labelNames = normalizeLabelNames(options.labels);
@@ -158,9 +147,8 @@ export async function isProprManagedPullRequest(
         const modelLabel = modelLabelRegex();
         if (labelNames.some(name => modelLabel.test(name))) return true;
     }
-    const epicPullRequest = options.epicPullRequest !== undefined
-        ? options.epicPullRequest
-        : options.epic ? await findPlanEpicPullRequest(options.repository, options.epic) : null;
+    const lookUpEpic = options.epicPullRequest === undefined && options.epic;
+    const epicPullRequest = lookUpEpic ? await findPlanEpicPullRequest(options.repository, lookUpEpic) : options.epicPullRequest;
     if (epicPullRequest) return true;
     try {
         return await (deps.hasTaskForPullRequest ?? defaultHasTaskForPullRequest)(options.repository, options.prNumber);

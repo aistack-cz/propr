@@ -13,6 +13,18 @@ export interface EpicPullRequestCandidate {
     defaultBranch?: string | null;
 }
 
+/** The fields of a pull request that identify it as a plan's epic pull request. */
+export function epicCandidateOf(pr: {
+    number: number;
+    head: { ref: string; repo?: { full_name?: string } | null };
+    base: { ref: string; repo?: { default_branch?: string | null } | null };
+}): EpicPullRequestCandidate {
+    return {
+        number: pr.number, headBranch: pr.head.ref, headRepository: pr.head.repo?.full_name,
+        baseBranch: pr.base.ref, defaultBranch: pr.base.repo?.default_branch ?? null,
+    };
+}
+
 export interface PlanEpicPullRequest {
     /** The plan's epic execution is still dispatching or merging children into the epic branch. */
     executionActive: boolean;

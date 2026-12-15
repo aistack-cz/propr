@@ -8,7 +8,6 @@ import { isRescueRef } from '../git/rescueRefs.js';
 import { isBranchUpdatePush, PUSH_BRANCH_REF_PREFIX } from './webhookEventGates.js';
 import {
     debounceConflictPush,
-    epicCandidateOf,
     evaluateOpenPullRequests,
     isProprManagedPullRequest,
     maybeQueueConflictResolution,
@@ -17,6 +16,7 @@ import {
     type MergeConflictDetectionDeps,
     type MergeConflictRedis,
 } from './mergeConflictAutoResolve.js';
+import { epicCandidateOf } from './epicPullRequestOwnership.js';
 
 export type { ConflictDetectionResult, ConflictSkipReason } from './mergeConflictAutoResolve.js';
 export type ConflictDetectionOutcome = ConflictDetectionResult['outcome'];
