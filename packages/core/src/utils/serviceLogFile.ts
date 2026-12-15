@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
+import { isMainThread } from 'node:worker_threads';
 
 /**
  * Service logs are also written to `logs/services/<service>.log` so they
@@ -8,6 +9,8 @@ import { basename, dirname, extname, join } from 'node:path';
  */
 export const SERVICE_LOG_MAX_BYTES = 20 * 1024 * 1024;
 export const SERVICE_LOG_MAX_FILES = 5;
+/** How often the writer checks that its path still names the open file. */
+const REOPEN_CHECK_MS = 1000;
 
 export interface LogLineWriter {
     write(line: string): void;
@@ -30,21 +33,27 @@ function reportFailure(): void {
 /**
  * Appends lines synchronously to `filePath`. Before a line that would take a
  * non-empty file past `maxBytes`, the file becomes `.1`, `.1` becomes `.2` and
- * so on; the file past `maxFiles` is dropped. Any error disables the writer for
- * the rest of the process after one `onError` call; `write` never throws.
+ * so on; the file past `maxFiles` is dropped. At most every `reopenCheckMs` it
+ * reopens the path if the file was deleted or replaced, so clearing a log by
+ * hand does not send later lines to a deleted file. Any error disables the
+ * writer for the rest of the process after one `onError` call; `write` never
+ * throws.
  */
 export function createRotatingLogFile(
     filePath: string,
-    limits: { maxBytes?: number; maxFiles?: number } = {},
+    limits: { maxBytes?: number; maxFiles?: number; reopenCheckMs?: number } = {},
     onError: (error: unknown) => void = reportFailure,
 ): LogLineWriter {
     const maxBytes = limits.maxBytes ?? SERVICE_LOG_MAX_BYTES;
     const maxFiles = limits.maxFiles ?? SERVICE_LOG_MAX_FILES;
+    const reopenCheckMs = limits.reopenCheckMs ?? REOPEN_CHECK_MS;
     let fd: number | null = null;
+    let checkedAt = 0;
     let size = 0;
     let disabled = false;
 
     const open = (): number => {
+        fs.mkdirSync(dirname(filePath), { recursive: true });
         const opened = fs.openSync(filePath, 'a');
         fd = opened;
         size = fs.fstatSync(opened).size;
@@ -56,6 +65,15 @@ export function createRotatingLogFile(
         fd = null;
         try { fs.closeSync(current); } catch { /* already unusable */ }
     };
+    /** True when the path no longer names the open file (deleted or replaced). */
+    const pathMoved = (current: number): boolean => {
+        try {
+            return fs.statSync(filePath).ino !== fs.fstatSync(current).ino;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+            throw error;
+        }
+    };
     const rotate = (): number => {
         close();
         fs.rmSync(`${filePath}.${maxFiles}`, { force: true });
@@ -63,7 +81,11 @@ export function createRotatingLogFile(
             const from = `${filePath}.${index}`;
             if (fs.existsSync(from)) fs.renameSync(from, `${filePath}.${index + 1}`);
         }
-        fs.renameSync(filePath, `${filePath}.1`);
+        try {
+            fs.renameSync(filePath, `${filePath}.1`);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
         return open();
     };
 
@@ -72,10 +94,15 @@ export function createRotatingLogFile(
             if (disabled) return;
             try {
                 let target = fd;
-                if (target === null) {
-                    fs.mkdirSync(dirname(filePath), { recursive: true });
-                    target = open();
+                const now = Date.now();
+                if (target !== null && now - checkedAt >= reopenCheckMs) {
+                    checkedAt = now;
+                    if (pathMoved(target)) {
+                        close();
+                        target = null;
+                    }
                 }
+                if (target === null) target = open();
                 if (size > 0 && size + Buffer.byteLength(line) > maxBytes) target = rotate();
                 size += fs.writeSync(target, line);
             } catch (error) {
@@ -96,14 +123,18 @@ export function serviceNameForEntry(entry: string | undefined): string | null {
 
 /**
  * The service log file for this process, or null when it should not write one:
- * outside production, under the node test runner, with PROPR_SERVICE_LOGS=0, or
- * when the entry script is not a long-running service (CLI, migrations, scripts).
+ * outside production, under the node test runner, with PROPR_SERVICE_LOGS=0,
+ * in a worker thread (it inherits the entry script, and a second writer on the
+ * same file would lose lines when either rotates), or when the entry script is
+ * not a long-running service (CLI, migrations, scripts).
  */
 export function openServiceLogFile(
     env: NodeJS.ProcessEnv,
     entry: string | undefined,
     cwd: string,
+    mainThread: boolean = isMainThread,
 ): LogLineWriter | null {
+    if (!mainThread) return null;
     if (env.NODE_ENV !== 'production') return null;
     if (env.NODE_TEST_CONTEXT !== undefined) return null;
     if (env.PROPR_SERVICE_LOGS === '0') return null;

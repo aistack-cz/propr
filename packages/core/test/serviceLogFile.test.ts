@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -68,6 +69,19 @@ describe('createRotatingLogFile', () => {
         assert.equal(read(file), 'abc\n');
     });
 
+    test('reopens the file after it is deleted', async () => {
+        const root = workspace();
+        const file = join(root, 'services', 'x.log');
+        let errors = 0;
+        const writer = createRotatingLogFile(file, { maxBytes: 1000, reopenCheckMs: 0 }, () => { errors += 1; });
+        writer.write('before\n');
+        rmSync(join(root, 'services'), { force: true, recursive: true });
+        await sleep(5);
+        writer.write('after\n');
+        assert.equal(errors, 0);
+        assert.equal(read(file), 'after\n');
+    });
+
     test('disables itself after an error', () => {
         const root = workspace();
         writeFileSync(join(root, 'blocked'), '');
@@ -106,5 +120,11 @@ describe('openServiceLogFile', () => {
         assert.notEqual(writer, null);
         writer?.write('hello\n');
         assert.equal(read(join(cwd, 'logs', 'services', 'worker.log')), 'hello\n');
+    });
+
+    test('writes no file from a worker thread', () => {
+        // A worker thread inherits the process's argv, so without this gate it
+        // would open a second writer on its service's file.
+        assert.equal(openServiceLogFile({ NODE_ENV: 'production' }, 'server.js', workspace(), false), null);
     });
 });
