@@ -18,6 +18,7 @@ The file is a list of sections. Each section starts with a level-2 heading that 
 | Section | ProPR's default content |
 | --- | --- |
 | `title` | `[<issue> by <Model>] <issue title>` |
+| `epic_title` | Titles [epic pull requests](./planning.md) instead of `title`: `feat: <plan name>`, or the plan name unchanged when it already starts with a commit header such as `fix: …`. Not part of the description |
 | `summary` | Heading, `Closes #N` (or `Addresses #N`), branch, and the agent's summary of the change |
 | `digest` | The [review digest](#review-digest): changed files ranked by risk, validation evidence and diff size. Omitted when the run has no diff |
 | `run` | Status, repository, execution time, tokens, API cost, repository validation results and log locations |
@@ -56,6 +57,7 @@ Section bodies, including `title`, are Markdown with `{{placeholder}}` substitut
 | `{{digest}}` | The [review digest](#review-digest) Markdown, or nothing when the run has no diff |
 | `{{session_id}}` | Agent session identifier |
 | `{{repository}}` | `owner/repository` |
+| `{{plan_name}}` | Name of the plan, in `epic_title` only. Empty in other sections |
 
 Substitution is the only logic. Conditionals, loops and helpers (`{{#if}}`, `{{#each}}`, `{{> partial}}`) are not supported; validation reports them as unknown placeholders. Substituted values are never scanned again for placeholders.
 
@@ -76,6 +78,17 @@ Closes #{{issue_number}}
 
 {{summary}}
 ```
+
+### Epic pull request title
+
+An epic pull request is titled by `epic_title`, not `title`, and the section is read from the epic pull request's base branch. To bring back the previous title:
+
+```markdown
+## epic_title
+[Epic] {{plan_name}}
+```
+
+An empty or failing `epic_title` keeps the default title.
 
 ### Remove run statistics
 
@@ -175,6 +188,7 @@ A template can never fail a run. When ProPR cannot read or render the template (
 ## Where templates apply
 
 - **Issue pull requests**: the title and the description, when ProPR creates the pull request.
+- **Epic pull requests**: the title only, from `epic_title`. `title` does not apply to them. ProPR recognises an epic pull request by its `<number>-epic-…` head branch.
 - **Continuation pull requests**: when ProPR cannot push to a contributor's branch, publication or [publication recovery](./pr-followup.md) opens a continuation pull request. Its default "Continuation of …" text is the `summary` section, and other sections are added as configured. The `Continue #N:` title is kept, as is the hidden continuation marker that ProPR uses to find the pull request. If the result would exceed GitHub's description limit, the default description is used.
 
 Follow-up work on an existing pull request does not rewrite its description, and follow-up completion comments are not affected by templates. Goal pull requests keep their own description.

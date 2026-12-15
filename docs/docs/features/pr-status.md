@@ -124,12 +124,12 @@ With `prTitleStatus` on, the title slot is followed by `merged/total`. While the
 
 | Merged | Title |
 | --- | --- |
-| none | `○ 0/21 [Epic] Plugin system` |
-| at least one, under half | `◔ 3/21 [Epic] Plugin system` |
-| half or more, under three quarters | `◑ 11/21 [Epic] Plugin system` |
-| three quarters or more, not all | `◕ 17/21 [Epic] Plugin system` |
+| none | `○ 0/21 feat: Plugin system` |
+| at least one, under half | `◔ 3/21 feat: Plugin system` |
+| half or more, under three quarters | `◑ 11/21 feat: Plugin system` |
+| three quarters or more, not all | `◕ 17/21 feat: Plugin system` |
 
-`⚠️` and `✅` are shown as for any pull request, for example `⚠️ 3/21 [Epic] Plugin system` or `✅ 21/21 [Epic] Plugin system` once every issue is merged. The circle changes only when a sub-PR merges, which already renames the title for the count, so it adds no renames. An epic title written earlier with `🔨 3/21` is rewritten to its circle on its next status update. A new epic PR is created with `○ 0/N` (or the count its first merge reached) and with the line already in its body. The title is renamed when a sub-PR merges into the epic branch (the count changes) and when the state changes, never for activity inside a state, and the 30-second hold before ⚠️ or ✅ applies as for any pull request: while the queue is about to start the next issue, the epic keeps its working circle and is not renamed. With the setting off, epic titles stay exactly as they are; the line in the body is still written. `[Epic]` detection reads the title without the slot and count.
+`⚠️` and `✅` are shown as for any pull request, for example `⚠️ 3/21 feat: Plugin system` or `✅ 21/21 feat: Plugin system` once every issue is merged. The circle changes only when a sub-PR merges, which already renames the title for the count, so it adds no renames. An epic title written earlier with `🔨 3/21` is rewritten to its circle on its next status update. A new epic PR is created with `○ 0/N` (or the count its first merge reached) and with the line already in its body. The title is renamed when a sub-PR merges into the epic branch (the count changes) and when the state changes, never for activity inside a state, and the 30-second hold before ⚠️ or ✅ applies as for any pull request: while the queue is about to start the next issue, the epic keeps its working circle and is not renamed. With the setting off, epic titles stay exactly as they are; the line in the body is still written. Epic pull requests are recognised by their `<number>-epic-…` head branch, or by a legacy `[Epic]` title read without the slot and count. The title text comes from the [`epic_title` template section](./pr-templates.md#sections).
 
 When ProPR rewrites the epic body (its issue list and `Fixes #` lines), it keeps the status line. The epic PR's status is updated when a sub-PR into the epic branch opens, changes status, merges or closes, and when an issue of the plan starts or finishes. A sub-PR's status change counts even when nothing on the sub-PR can show it, for example with `prTitleStatus` off and a description too full for its status line.
 
