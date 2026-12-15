@@ -39,7 +39,9 @@ export async function resolveEpicPRTitle(
         const values = buildPrTemplateValues({ planName: input.planName, branch: input.branch, repository: `${input.owner}/${input.repo}` });
         return composePrTitle(fallback, parsePrTemplate(content), values, redactSecrets, 'epic_title');
     } catch (error) {
-        logger.debug({ owner: input.owner, repo: input.repo, error: (error as Error).message }, 'Epic PR title template not applied; using the default title');
+        const context = { owner: input.owner, repo: input.repo, targetBranch: input.targetBranch, error: (error as Error).message };
+        if ((error as { status?: number }).status === 404) logger.debug(context, 'No epic PR title template; using the default title');
+        else logger.warn(context, 'Epic PR title template not applied; using the default title');
         return fallback;
     }
 }

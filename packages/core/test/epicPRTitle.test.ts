@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
+import { PR_TEMPLATE_MAX_BYTES } from '@propr/shared';
 import { defaultEpicPRTitle, resolveEpicPRTitle } from '../src/services/epicPRTitle.js';
 import { closeConnection } from '../src/db/connection.js';
 
@@ -60,4 +61,14 @@ test('a missing or unreadable template keeps the default', async () => {
         const { octokit } = fakeOctokit(respond);
         assert.equal(await resolveEpicPRTitle(octokit, input), 'feat: Plugin system');
     }
+});
+
+test('an oversized template keeps the default', async () => {
+    const { octokit } = fakeOctokit(() => file(Buffer.alloc(PR_TEMPLATE_MAX_BYTES + 1, 'a')));
+    assert.equal(await resolveEpicPRTitle(octokit, input), 'feat: Plugin system');
+});
+
+test('a directory listing keeps the default', async () => {
+    const { octokit } = fakeOctokit(() => ({ data: [{ type: 'file', name: 'pr-template.md' }] }));
+    assert.equal(await resolveEpicPRTitle(octokit, input), 'feat: Plugin system');
 });
