@@ -1,6 +1,5 @@
 import { getBotUsername, getPrimaryProcessingLabels } from '../daemon/configLoader.js';
 import logger from '../utils/logger.js';
-import { stripStatusSlot } from '@propr/shared';
 import {
     findPlanIssueByRepoAndNumber, findPlanIssueByRepoAndPR, linkPRToPlanIssue,
     updatePlanIssueStatus, updatePlanIssueByPR, type PlanIssue,
@@ -9,6 +8,7 @@ import { determinePRStatusUpdate, PlanIssueStatus } from './statusMachine.js';
 import { getAuthenticatedOctokit } from '../auth/githubAuth.js';
 import { loadPrLabel } from '../config/configManager.js';
 import { checkAndMigrateRepositoryFromWebhook } from './planIssueTrackingHelpers.js';
+import { isEpicPullRequest, isEpicPullRequestTitle } from './epicPullRequest.js';
 import { notificationService } from '../services/notificationService.js';
 import { journalPullRequestWebhook } from './pullRequestJournalEvents.js';
 import type {
@@ -19,10 +19,7 @@ import type {
 } from '@octokit/webhooks-types';
 
 
-/** Epic PR titles start with `[Epic]`, after the status slot when the title has one (prTitleStatus). */
-export function isEpicPullRequestTitle(title: string | null | undefined): boolean {
-    return stripStatusSlot(title ?? '').startsWith('[Epic]');
-}
+export { isEpicPullRequest, isEpicPullRequestTitle };
 
 export type CommentEventType = 'issue_comment' | 'pull_request_review_comment';
 
@@ -328,7 +325,7 @@ export async function handlePlanPRUpdate(
 
         await checkRenamesFromPRBody(payload, repository, prNumber, log);
 
-        if (isEpicPullRequestTitle(payload.pull_request.title)) {
+        if (isEpicPullRequest(payload.pull_request)) {
             if (action === 'opened') {
                 await handleEpicPROpened(payload, repository, prNumber, log);
             }
