@@ -1,7 +1,8 @@
 import type { Logger } from 'pino';
-import { PR_BODY_MAX_LENGTH, stripStatusSlot } from '@propr/shared';
+import { PR_BODY_MAX_LENGTH, PR_TITLE_MAX_LENGTH, readStatusSlot, stripStatusSlot } from '@propr/shared';
 import {
     appendVisualPreviewSection,
+    isEpicPullRequestTitle,
     PULL_REQUEST_TEXT_MAX_COMMITS,
     PULL_REQUEST_TEXT_MAX_FILES,
     revisePullRequestText,
@@ -66,6 +67,13 @@ async function newestCommitSubjects(
         .slice(-PULL_REQUEST_TEXT_MAX_COMMITS);
 }
 
+type PullData = { title?: string | null; body?: string | null; commits?: number };
+
+/** The text a person can edit: the title without its status slot and the body without the status block. */
+function editableText(pull: PullData): { title: string; body: string } {
+    return { title: stripStatusSlot(pull.title ?? ''), body: stripPullRequestStatusBlock(pull.body ?? '') };
+}
+
 /**
  * Revises the PR title and body after a follow-up run pushed commits. Best
  * effort: it never throws, and writes only when the text really changed.
@@ -79,16 +87,18 @@ export async function refreshPullRequestText(
     const write = deps.write ?? writePullRequestBody;
     try {
         const params = { owner, repo, pull_number: pullRequestNumber };
-        const pull = await octokit.request<{ data: { title?: string | null; body?: string | null; commits?: number } }>(
-            'GET /repos/{owner}/{repo}/pulls/{pull_number}', params);
+        const readPull = async () => (await octokit.request<{ data: PullData }>('GET /repos/{owner}/{repo}/pulls/{pull_number}', params)).data;
+        const pull = await readPull();
+        // An epic's body is regenerated wholesale from its plan; revising it would be overwritten.
+        if (isEpicPullRequestTitle(pull.title)) return 'skipped';
         const files = await octokit.request<{ data: Array<{ filename: string; additions?: number; deletions?: number }> }>(
             'GET /repos/{owner}/{repo}/pulls/{pull_number}/files', { ...params, per_page: 100 });
 
-        const title = stripStatusSlot(pull.data.title ?? '');
-        const liveBody = pull.data.body ?? '';
+        const title = stripStatusSlot(pull.title ?? '');
+        const liveBody = pull.body ?? '';
         const { before, section: previewSection } = splitVisualPreview(liveBody);
         const body = stripPullRequestStatusBlock(before).trim();
-        const subjects = await newestCommitSubjects(octokit, params, pull.data.commits);
+        const subjects = await newestCommitSubjects(octokit, params, pull.commits);
         const changedFiles = files.data.slice(0, PULL_REQUEST_TEXT_MAX_FILES).map(file => ({
             path: file.filename, additions: file.additions ?? 0, deletions: file.deletions ?? 0,
         }));
@@ -97,8 +107,11 @@ export async function refreshPullRequestText(
             - pullRequestStatusBlockReserve(STATUS_BLOCK_PLACEHOLDER)
             - previewSection.length
             - PREVIEW_SEPARATOR_MARGIN;
+        // The writer keeps the live slot in front of the title, so the title gets what is left.
+        const slot = readStatusSlot(pull.title);
+        const maxTitleLength = slot === null ? PR_TITLE_MAX_LENGTH : PR_TITLE_MAX_LENGTH - (slot.length + 1);
         const revised = await revise(
-            { title, body, commits: subjects, files: changedFiles, followUpSummary: options.followUpSummary, maxBodyLength },
+            { title, body, commits: subjects, files: changedFiles, followUpSummary: options.followUpSummary, maxBodyLength, maxTitleLength },
             {
                 taskId: options.taskId,
                 correlationId: options.correlationId,
@@ -110,12 +123,22 @@ export async function refreshPullRequestText(
 
         const revisedBody = revised.body.trim();
         const revisedTitle = revised.title.trim();
-        if (revisedBody === body && revisedTitle === title.trim()) return 'unchanged';
+        const titleChanged = revisedTitle !== title.trim();
+        if (revisedBody === body && !titleChanged) return 'unchanged';
+
+        // A person may have edited the PR during the model call: their text wins.
+        const read = editableText(pull);
+        const now = editableText(await readPull());
+        if (now.title !== read.title || now.body !== read.body) {
+            logger.info({ owner, repo, prNumber: pullRequestNumber }, 'Pull request text changed during the refresh; it stays');
+            return 'unchanged';
+        }
 
         await write(octokit, {
             owner, repo, pullNumber: pullRequestNumber,
             body: appendVisualPreviewSection(revisedBody, previewSection),
-            title: revisedTitle,
+            // Left out, the writer keeps the live title, including a rename it did not see.
+            ...(titleChanged ? { title: revisedTitle } : {}),
         });
         logger.info({ owner, repo, prNumber: pullRequestNumber }, 'Refreshed pull request text after follow-up');
         return 'updated';

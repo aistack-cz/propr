@@ -3,6 +3,7 @@ import { after, mock, test } from 'node:test';
 import { closeConnection } from '../src/db/connection.js';
 import {
     acceptRevisedTitle,
+    bodyGuardViolation,
     buildPullRequestTextPrompt,
     parsePullRequestTextReply,
     revisePullRequestText,
@@ -140,4 +141,46 @@ test('revisePullRequestText gives null when there is nothing to write', async ()
     assert.equal(await revisePullRequestText(input, context, deps(async () => { throw new Error('boom'); }).deps), null);
     assert.equal(await revisePullRequestText(input, context, { ...deps(() => new Promise<string>(() => {})).deps, timeoutMs: 20 }), null);
     assert.equal(await revisePullRequestText({ ...input, maxBodyLength: 10 }, context, deps(tagged('fix: new', 'A body longer than ten characters')).deps), null);
+});
+
+test('acceptRevisedTitle keeps the old title when the new one leaves no room for the status slot', () => {
+    const old = 'fix: old';
+    assert.equal(acceptRevisedTitle(old, `fix: ${'y'.repeat(250)}`, 254), old);
+    assert.equal(acceptRevisedTitle(old, `fix: ${'y'.repeat(249)}`, 254), `fix: ${'y'.repeat(249)}`);
+});
+
+test('revisePullRequestText caps the title at maxTitleLength', async () => {
+    const long = `fix: ${'y'.repeat(250)}`;
+    const result = await revisePullRequestText({ ...input, maxTitleLength: 254 }, context, deps(tagged(long, 'New body')).deps);
+    assert.deepEqual(result, { title: input.title, body: 'New body' });
+});
+
+test('bodyGuardViolation requires the same closing references', () => {
+    const old = 'Closes #12\n\nFixes acme/other#3\n\nText';
+    assert.equal(bodyGuardViolation(old, 'Text changed\n\nfixes ACME/other#3\n\nresolves #12'), null);
+    assert.equal(bodyGuardViolation(old, 'Closes #12\n\nText'), 'closing-references');
+    assert.equal(bodyGuardViolation(old, `${old}\n\nResolved #99`), 'closing-references');
+    assert.equal(bodyGuardViolation('Text', 'Text, see #4'), null);
+});
+
+test('bodyGuardViolation requires every HTML comment to stay', () => {
+    const old = 'Text\n\n<!-- propr-continuation:{"pr":3} -->\n<!-- propr-visual-preview-slot -->';
+    assert.equal(bodyGuardViolation(old, 'New text\n\n<!-- propr-continuation:{"pr":3} -->\n<!-- propr-visual-preview-slot -->'), null);
+    assert.equal(bodyGuardViolation(old, 'New text\n\n<!-- propr-visual-preview-slot -->'), 'html-comments');
+    assert.equal(bodyGuardViolation(old, 'New\n<!-- propr-continuation:{"pr":4} -->\n<!-- propr-visual-preview-slot -->'), 'html-comments');
+});
+
+test('bodyGuardViolation rejects a new @mention', () => {
+    assert.equal(bodyGuardViolation('Thanks @alice', 'Thanks @Alice and the team'), null);
+    assert.equal(bodyGuardViolation('Thanks @alice', 'Thanks @alice and @bob'), 'mentions');
+    assert.equal(bodyGuardViolation('Text', 'Mail me at dev@example.com'), null);
+});
+
+test('revisePullRequestText keeps the PR text when the revised body breaks a guard', async () => {
+    const guarded = { ...input, body: 'Closes #5\n\n<!-- marker -->\nOld text' };
+    assert.equal(await revisePullRequestText(guarded, context, deps(tagged('fix: new', 'New text')).deps), null);
+    assert.equal(await revisePullRequestText(guarded, context, deps(tagged('fix: new', 'Closes #5\n\nNew text by @mallory\n<!-- marker -->')).deps), null);
+    assert.deepEqual(await revisePullRequestText(guarded, context, deps(tagged('fix: new', 'Closes #5\n\n<!-- marker -->\nNew text')).deps), {
+        title: 'fix: new', body: 'Closes #5\n\n<!-- marker -->\nNew text',
+    });
 });

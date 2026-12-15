@@ -3,8 +3,8 @@
  * commits, with one small model call on the `summarization.agent_alias` path
  * (like `generateCommitSubject`). The model edits the current text rather than
  * rewriting it, so template structure and human edits survive. Code vets the
- * reply: the title keeps its format, the body fits GitHub's limit and passes
- * secret redaction. Never throws: any failure returns null and the PR text
+ * reply: the title keeps its format, the body fits GitHub's limit, passes
+ * secret redaction and keeps the text other code reads from it. Never throws: any failure returns null and the PR text
  * stays as it is.
  */
 import { PR_TITLE_MAX_LENGTH } from '@propr/shared';
@@ -31,6 +31,8 @@ export interface PullRequestTextInput {
     files: Array<{ path: string; additions: number; deletions: number }>;
     followUpSummary: string;
     maxBodyLength: number;
+    /** Room the title has next to the live status slot; PR_TITLE_MAX_LENGTH when left out. */
+    maxTitleLength?: number;
 }
 
 /** null means the reply is unusable. */
@@ -49,6 +51,43 @@ const BRACKET_PREFIX = /^\[[^\]\n]*\]\s*/;
 const CONVENTIONAL_PREFIX = /^[a-z][a-z0-9-]*(?:\([^)\n]*\))?!?:\s+\S/i;
 /** GitHub's revert title names the reverted PR; rewriting it would lose that. */
 const REVERT_TITLE = /^Revert "/;
+
+/** GitHub's closing keywords before `#N` or `owner/repo#N`; GitHub links (and closes) these issues. */
+const CLOSING_REFERENCE = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+((?:[\w.-]+\/[\w.-]+)?#\d+)\b/gi;
+/** Markers ProPR and other tools keep in the body, such as the continuation and preview slots. */
+const HTML_COMMENT = /<!--[\s\S]*?-->/g;
+/** `@login`, not the `@` of an e-mail address. */
+const MENTION = /(?<![\w@/.`])@([a-z\d](?:[a-z\d-]{0,38}))/gi;
+
+function closingReferences(body: string): Set<string> {
+    return new Set(Array.from(body.matchAll(CLOSING_REFERENCE), match => match[1].toLowerCase()));
+}
+
+function mentions(body: string): Set<string> {
+    return new Set(Array.from(body.matchAll(MENTION), match => match[1].toLowerCase()));
+}
+
+export type BodyGuardViolation = 'closing-references' | 'html-comments' | 'mentions';
+
+/**
+ * Why the revised body must not replace the current one, or null. Code reads
+ * closing references (linked issues) and HTML comment markers from the body,
+ * and a new @mention notifies someone: the model may not change any of them.
+ */
+export function bodyGuardViolation(current: string, revised: string): BodyGuardViolation | null {
+    const before = closingReferences(current);
+    const after = closingReferences(revised);
+    if (before.size !== after.size || [...before].some(reference => !after.has(reference))) return 'closing-references';
+    let rest = revised;
+    for (const comment of current.match(HTML_COMMENT) ?? []) {
+        const index = rest.indexOf(comment);
+        if (index < 0) return 'html-comments';
+        rest = rest.slice(0, index) + rest.slice(index + comment.length);
+    }
+    const known = mentions(current);
+    if ([...mentions(revised)].some(login => !known.has(login))) return 'mentions';
+    return null;
+}
 
 function dataBlock(name: string, content: string): string {
     return `=== BEGIN ${name} ===\n${content}\n=== END ${name} ===`;
@@ -101,10 +140,10 @@ export function parsePullRequestTextReply(reply: string): PullRequestTextReply {
 }
 
 /** The proposed title when it keeps the current one's format, otherwise the current title. */
-export function acceptRevisedTitle(current: string, proposed: string): string {
+export function acceptRevisedTitle(current: string, proposed: string, maxLength: number = PR_TITLE_MAX_LENGTH): string {
     if (REVERT_TITLE.test(current)) return current;
     const next = proposed.trim();
-    if (!next || next.includes('\n') || next.length > PR_TITLE_MAX_LENGTH) return current;
+    if (!next || next.includes('\n') || next.length > maxLength) return current;
     const prefix = BRACKET_PREFIX.exec(current)?.[0].trimEnd() ?? '';
     if (prefix && !next.startsWith(prefix)) return current;
     const currentRest = current.slice(prefix.length).trim();
@@ -144,8 +183,15 @@ export async function revisePullRequestText(input: PullRequestTextInput, context
             log.warn({ taskId: context.taskId, prNumber: context.prNumber, length: body.length }, 'Revised pull request body is too long; the PR text stays');
             return null;
         }
+        const violation = bodyGuardViolation(input.body, body);
+        if (violation) {
+            log.warn({ taskId: context.taskId, prNumber: context.prNumber, violation }, 'Revised pull request body changed text other code reads; the PR text stays');
+            return null;
+        }
         // A redacted marker must never become the title: keep the current one instead.
-        const title = redactSecrets(parsed.title) === parsed.title ? acceptRevisedTitle(input.title, parsed.title) : input.title;
+        const title = redactSecrets(parsed.title) === parsed.title
+            ? acceptRevisedTitle(input.title, parsed.title, input.maxTitleLength)
+            : input.title;
         return { title, body };
     } catch (error) {
         log.warn({ taskId: context.taskId, prNumber: context.prNumber, error: redactSecrets((error as Error).message) }, 'Pull request text revision failed; the PR text stays');
