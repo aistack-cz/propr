@@ -4,6 +4,7 @@ import logger, { generateCorrelationId } from '../utils/logger.js';
 import { getAuthenticatedOctokit } from '../auth/githubAuth.js';
 import { isEpicBranch, EPIC_BRANCH_PATTERN } from '../services/taskExecutionService.js';
 import { createEpicPRWithDraftFallback } from '../services/epicPRService.js';
+import { resolveEpicPRTitle } from '../services/epicPRTitle.js';
 import { resolvePlanBaseBranch } from '../services/planBaseBranch.js';
 import { findPlanBaseBranchForEpicBranch } from '../services/planBaseBranchLookup.js';
 import { aggregateMergedIntoEpicTarget, applyIfAggregateMergeTargeted, mergedIntoEpicTarget } from './epicAggregateMergeTarget.js';
@@ -468,12 +469,12 @@ async function createEpicPR(
         const issueNumbers = await loadEpicBodyIssueNumbers(octokit as unknown as EpicProgressOctokit, context, planDetails.issues);
         const issueDetails = await fetchIssueDetails(owner, repo, issueNumbers, correlatedLogger);
 
-        title = `[Epic] ${planDetails.planName}`;
+        title = await resolveEpicPRTitle(octokit, { owner, repo, targetBranch, planName: planDetails.planName, branch: baseBranch });
         body = buildEpicPRBody(planDetails.planName, issueDetails, { trackingIssue: planDetails.trackingIssue });
 
     } else {
         // Fallback if plan details not found
-        title = `[Epic] ${baseBranch}`;
+        title = await resolveEpicPRTitle(octokit, { owner, repo, targetBranch, planName: baseBranch, branch: baseBranch });
         body = `## Epic PR\n\nThis PR aggregates all changes from child PRs merged to the \`${baseBranch}\` branch.\n\n---\n*Created automatically by ProPR*`;
     }
 
