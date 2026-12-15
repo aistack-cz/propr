@@ -11,7 +11,8 @@ import {
 } from '@propr/core';
 import { resolveCurrentRun, receiptFence, recordAcceptedRun } from './issueRetryRunSelection.js';
 import { issueUpdateFields } from './issueJob/updateBoundary.js';
-import { commitMatrix, epicBaseToProcess, firstDeliveryMarkers, resolveEpic, handleDispatchFailure, isDuplicatePoll, skipClaimedDelivery } from './issueDispatchFailure.js';
+import { epicBaseOrHold } from './epicDispatchBase.js';
+import { commitMatrix, firstDeliveryMarkers, handleDispatchFailure, isDuplicatePoll, skipClaimedDelivery } from './issueDispatchFailure.js';
 import { isReasoningLevelLabel, parseReasoningLevelFromLabels } from '@propr/shared';
 
 interface CurrentIssueData {
@@ -204,11 +205,9 @@ async function resolveDispatchTargets(
         }, 'Multiple reasoning level labels found; using highest-priority label');
     }
 
-    const epic = await resolveEpic(deps, context.repository, issueNumber, baseLabels);
-    const basesToProcess: BaseToProcess[] = epic.kind === 'epic'
-        ? epicBaseToProcess(epic.branch, baseLabels, issueNumber, correlatedLogger)
-        : baseLabels.length ? baseLabels.map(l => ({ branch: l.substring('base-'.length), label: l }))
-            : [{ branch: await resolvePlanBaseBranch({ planBaseBranch: await deps.planBaseBranch?.(context.repository, issueNumber), defaultBranch: repoValidation.repoData?.defaultBranch || 'main' }), label: null }];
+    const basesToProcess: BaseToProcess[] = await epicBaseOrHold(deps, { repository: context.repository, issueNumber, baseLabels }, correlatedLogger)
+        ?? (baseLabels.length ? baseLabels.map(l => ({ branch: l.substring('base-'.length), label: l }))
+            : [{ branch: await resolvePlanBaseBranch({ planBaseBranch: await deps.planBaseBranch?.(context.repository, issueNumber), defaultBranch: repoValidation.repoData?.defaultBranch || 'main' }), label: null }]);
 
     // Resolve LLM labels and custom labels to agent + model pairs
     const agentModelsToProcess: AgentModelToProcess[] = [];

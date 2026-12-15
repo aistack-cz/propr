@@ -1,6 +1,6 @@
 import { db as defaultDb } from '../db/connection.js';
 import { planBaseBranchFromConfig } from './planBaseBranch.js';
-import { parseContext, storedEpicPrNumber } from './taskPlanning/planLanding.js';
+import { parseContext, storedEpicLabel, storedEpicPrNumber } from './taskPlanning/planLanding.js';
 
 type Database = typeof defaultDb;
 
@@ -50,7 +50,8 @@ export type IssueEpic =
 export async function findEpicForIssue(
   repository: string, issueNumber: number, database: Database = defaultDb,
 ): Promise<IssueEpic> {
-  const planIssue = await database('plan_issues').where({ repository, issue_number: issueNumber }).first();
+  const planIssue = await database('plan_issues')
+    .whereRaw('lower(repository) = ?', [repository.toLowerCase()]).where({ issue_number: issueNumber }).first();
   const draftId = (planIssue as { draft_id?: string } | undefined)?.draft_id;
   if (!draftId) return { kind: 'none' };
   const draft = await database('task_drafts').where({ draft_id: draftId }).first() as
@@ -60,10 +61,8 @@ export async function findEpicForIssue(
     { use_epic?: unknown } | undefined;
   if (queue && !queue.use_epic) return { kind: 'none' };
   const context = parseContext(draft.context_config);
-  const label = context.epicLabel;
-  if (typeof label === 'string' && label.startsWith('base-') && label.length > 5) {
-    return { kind: 'epic', branch: label.slice(5) };
-  }
+  const label = storedEpicLabel(context);
+  if (label) return { kind: 'epic', branch: label.slice(5) };
   if (queue || storedEpicPrNumber(context) !== null) return { kind: 'unknown' };
   return { kind: 'none' };
 }
