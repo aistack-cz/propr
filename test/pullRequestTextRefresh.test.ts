@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { PR_BODY_MAX_LENGTH } from '@propr/shared';
 import { after, test } from 'node:test';
 import { refreshPullRequestText } from '../src/jobs/pullRequestTextRefresh.ts';
 
@@ -12,13 +13,15 @@ const PREVIEW = '<!-- propr-visual-preview -->\npreview';
 
 const logger = { info() {}, warn() {}, error() {}, debug() {} } as never;
 
-function fakeOctokit(pull: { title: string; body: string }, calls: string[] = []) {
+function fakeOctokit(pull: { title: string; body: string; commits?: number }, calls: string[] = []) {
   return {
     request: async (route: string, params: Record<string, unknown>) => {
-      calls.push(route);
-      if (route === 'GET /repos/{owner}/{repo}/pulls/{pull_number}') return { data: pull };
+      calls.push(`${route}#${params.page ?? ''}`);
+      if (route === 'GET /repos/{owner}/{repo}/pulls/{pull_number}') { return { data: pull }; }
       if (route === 'GET /repos/{owner}/{repo}/pulls/{pull_number}/commits') {
         assert.equal(params.per_page, 100);
+        if (params.page === 2) return { data: Array.from({ length: 30 }, (_, i) => ({ commit: { message: `c${100 + i}\n\nbody` } })) };
+        if (params.page === 1 && pull.commits === 130) return { data: Array.from({ length: 100 }, (_, i) => ({ commit: { message: `c${i}` } })) };
         return { data: [{ commit: { message: 'feat: one\n\nbody' } }, { commit: { message: 'fix: two' } }] };
       }
       if (route === 'GET /repos/{owner}/{repo}/pulls/{pull_number}/files') {
@@ -83,6 +86,34 @@ test('never throws', async () => {
   const result = await refreshPullRequestText(options(octokit), {
     revise: async () => ({ title: 'x', body: 'y' }),
     write: (async () => ({})) as never,
+  });
+  assert.equal(result, 'skipped');
+});
+
+test('reads the newest commits from the last page of a long PR', async () => {
+  const calls: string[] = [];
+  const octokit = fakeOctokit({ title: 'feat: t', body: 'Old text', commits: 130 }, calls);
+  let input: any;
+  await refreshPullRequestText(options(octokit), { revise: async (i) => { input = i; return null; } });
+  const pages = calls.filter(c => c.includes('/commits')).map(c => c.split('#')[1]);
+  assert.deepEqual(pages, ['2', '1']);
+  assert.equal(input.commits.length, 50);
+  assert.equal(input.commits[0], 'c80');
+  assert.equal(input.commits[49], 'c129');
+});
+
+test('reserves room for the status block and the preview section', async () => {
+  const octokit = fakeOctokit({ title: 'feat: t', body: `${STATUS_BLOCK}\n\nOld text\n\n${PREVIEW}` });
+  let input: any;
+  await refreshPullRequestText(options(octokit), { revise: async (i) => { input = i; return null; } });
+  assert.equal(input.maxBodyLength, PR_BODY_MAX_LENGTH - 514 - PREVIEW.length - 7);
+});
+
+test('a failing write is skipped', async () => {
+  const octokit = fakeOctokit({ title: 'feat: t', body: 'Old text' });
+  const result = await refreshPullRequestText(options(octokit), {
+    revise: async () => ({ title: 'feat: t', body: 'New text' }),
+    write: (async () => { throw new Error('nope'); }) as never,
   });
   assert.equal(result, 'skipped');
 });

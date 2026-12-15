@@ -28,13 +28,42 @@ export interface PullRequestTextRefreshDeps {
 
 /** Any non-null block gives the reserve its maximum, the room the live status can grow to. */
 const STATUS_BLOCK_PLACEHOLDER = 'status';
-/** Separator the preview section is appended after ("\n\n---\n\n" is longer; this is the margin kept for it). */
+/** Length of the "\n\n---\n\n" separator the preview section is appended after. */
 const PREVIEW_SEPARATOR_MARGIN = 7;
 
 /** Same extraction as the goal completion: the last preview marker to the end. */
-function visualPreviewSection(body: string): string {
+function splitVisualPreview(body: string): { before: string; section: string } {
     const markerIndex = body.lastIndexOf(VISUAL_PREVIEW_MARKER);
-    return markerIndex < 0 ? '' : body.slice(markerIndex).trim();
+    return markerIndex < 0
+        ? { before: body, section: '' }
+        : { before: body.slice(0, markerIndex), section: body.slice(markerIndex).trim() };
+}
+
+/** GitHub lists a PR's commits oldest first and at most 250: read the last page(s) to get the newest. */
+const COMMITS_PER_PAGE = 100;
+const COMMITS_LISTING_LIMIT = 250;
+
+type CommitEntry = { commit?: { message?: string } };
+
+async function newestCommitSubjects(
+    octokit: PullRequestTextRefreshOptions['octokit'],
+    params: Record<string, unknown>,
+    commitCount: number | undefined,
+): Promise<string[]> {
+    const route = 'GET /repos/{owner}/{repo}/pulls/{pull_number}/commits';
+    const lastPage = commitCount && commitCount > 0
+        ? Math.ceil(Math.min(commitCount, COMMITS_LISTING_LIMIT) / COMMITS_PER_PAGE)
+        : 1;
+    const fetchPage = async (page: number) => (await octokit.request<{ data: CommitEntry[] }>(
+        route, { ...params, per_page: COMMITS_PER_PAGE, page })).data;
+    let entries = await fetchPage(lastPage);
+    if (entries.length < PULL_REQUEST_TEXT_MAX_COMMITS && lastPage > 1) {
+        entries = [...await fetchPage(lastPage - 1), ...entries];
+    }
+    return entries
+        .map(entry => (entry.commit?.message ?? '').split('\n')[0].trim())
+        .filter(Boolean)
+        .slice(-PULL_REQUEST_TEXT_MAX_COMMITS);
 }
 
 /**
@@ -50,24 +79,16 @@ export async function refreshPullRequestText(
     const write = deps.write ?? writePullRequestBody;
     try {
         const params = { owner, repo, pull_number: pullRequestNumber };
-        const pull = await octokit.request<{ data: { title?: string | null; body?: string | null } }>(
+        const pull = await octokit.request<{ data: { title?: string | null; body?: string | null; commits?: number } }>(
             'GET /repos/{owner}/{repo}/pulls/{pull_number}', params);
-        const commits = await octokit.request<{ data: Array<{ commit?: { message?: string } }> }>(
-            'GET /repos/{owner}/{repo}/pulls/{pull_number}/commits', { ...params, per_page: 100 });
         const files = await octokit.request<{ data: Array<{ filename: string; additions?: number; deletions?: number }> }>(
             'GET /repos/{owner}/{repo}/pulls/{pull_number}/files', { ...params, per_page: 100 });
 
         const title = stripStatusSlot(pull.data.title ?? '');
         const liveBody = pull.data.body ?? '';
-        const previewSection = visualPreviewSection(liveBody);
-        const markerIndex = liveBody.lastIndexOf(VISUAL_PREVIEW_MARKER);
-        const bodyWithoutPreview = markerIndex < 0 ? liveBody : liveBody.slice(0, markerIndex);
-        const body = stripPullRequestStatusBlock(bodyWithoutPreview).trim();
-
-        const subjects = commits.data
-            .map(entry => (entry.commit?.message ?? '').split('\n')[0].trim())
-            .filter(Boolean)
-            .slice(-PULL_REQUEST_TEXT_MAX_COMMITS);
+        const { before, section: previewSection } = splitVisualPreview(liveBody);
+        const body = stripPullRequestStatusBlock(before).trim();
+        const subjects = await newestCommitSubjects(octokit, params, pull.data.commits);
         const changedFiles = files.data.slice(0, PULL_REQUEST_TEXT_MAX_FILES).map(file => ({
             path: file.filename, additions: file.additions ?? 0, deletions: file.deletions ?? 0,
         }));
