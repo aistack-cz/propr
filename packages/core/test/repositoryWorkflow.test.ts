@@ -8,7 +8,7 @@ import { executeDockerCommand } from '../src/claude/docker/dockerExecutor.js';
 import { createRequire } from 'node:module';
 import { parseRepositoryWorkflow, loadRepositoryWorkflow, refineWorkflowPreviews, repositoryWorkflowPrompt } from '../src/workflow/repositoryWorkflow.js';
 import type { ResolvedRepositoryWorkflow } from '../src/workflow/repositoryWorkflow.js';
-import { reportsBlockers } from '../src/workflow/repositoryWorkflow.js';
+import { reportsBlockers, refreshesPullRequestText } from '../src/workflow/repositoryWorkflow.js';
 import { BLOCKER_MARKER, BLOCKER_EXPLANATION_MAX_LENGTH, blockerReportPrompt, detectBlockerReport, parseBlockerReport } from '../src/workflow/blockerReport.js';
 import { buildWorkflowWrapper, WorkflowMarkerCollector, WORKFLOW_MARKER_TEMPLATE, WORKFLOW_WRAPPER_MAX_BYTES, executeWithRepositoryWorkflow, repositoryWorkflowExecution, captureWorkflowMarkers, REPOSITORY_VALIDATION_REPORT_MAX_LENGTH, withWorkflowExecutionDeadline } from '../src/workflow/workflowExecution.js';
 import { AntigravityGoalStream } from '../src/agents/impl/antigravityGoalStream.js';
@@ -119,6 +119,17 @@ test('workflow preview types also bound explicitly requested types', () => {
     assert.deepEqual(refineWorkflowPreviews({ ...settings, requestableTypes: ['image'] }, policy('previews: { types: [image, video] }')).requestableTypes, ['image']);
 });
 
+test('pull_request.refresh_description parses and defaults to on', () => {
+    assert.equal(refreshesPullRequestText(undefined), true);
+    assert.equal(refreshesPullRequestText(null), true);
+    assert.equal(refreshesPullRequestText(policy('{}')), true);
+    assert.equal(refreshesPullRequestText(policy('pull_request: {}')), true);
+    assert.equal(refreshesPullRequestText(policy('pull_request: { refresh_description: false }')), false);
+    assert.equal(refreshesPullRequestText(policy('pull_request: { refresh_description: true }')), true);
+    assert.throws(() => parseRepositoryWorkflow('pull_request: { refresh_description: "no" }'), /pull_request.refresh_description must be a boolean/);
+    assert.throws(() => parseRepositoryWorkflow('pull_request: { other: 1 }'), /unknown field pull_request.other/);
+});
+
 test('published editor schema agrees with runtime on supported fields and rejects extra privileges', async () => {
     const require = createRequire(import.meta.url);
     const Ajv = require('ajv');
@@ -139,6 +150,7 @@ test('published editor schema agrees with runtime on supported fields and reject
         { auto_merge: { require_up_to_date: 'yes' } }, { auto_merge: { max_branch_updates_per_hour: 0 } }, { auto_merge: { max_branch_updates_per_hour: 31 } },
         { auto_merge: { max_branch_updates_per_hour: 2.5 } },
         { on_blocker: 'report' }, { on_blocker: 'continue' }, { on_blocker: 'stop' }, { on_blocker: true }, { on_blocker: null },
+        { pull_request: { refresh_description: false } }, { pull_request: { refresh_description: 'no' } }, { pull_request: { other: 1 } },
         { review: {} }, { review: { risk_paths: [] } }, { review: { risk_paths: ['src/billing/**', 'infra', '**/*.sql'] } },
         { review: null }, { review: { risk_paths: 'infra/**' } }, { review: { risk_paths: [''] } }, { review: { risk_paths: ['  '] } },
         { review: { risk_paths: ['../outside'] } }, { review: { risk_paths: ['a/../b'] } }, { review: { risk_paths: ['a\u0000b'] } },

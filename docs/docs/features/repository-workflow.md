@@ -197,6 +197,15 @@ The task ends `completed` with the terminal reason `blocked`, shown in task hist
 
 With `continue` or without the key, prompts and outcomes are unchanged.
 
+## Pull request text
+
+After a follow-up run (a PR comment, `/fix` or a review-driven fix) pushes new commits, ProPR revises the pull request description with one short summarization call, and the title too when it no longer fits. The status block, the title status marker and the visual preview section are kept. This needs `summarization.agent_alias` to be configured; without it the text is left alone. To keep the description and title as first written, opt out:
+
+```yaml
+pull_request:
+  refresh_description: false   # default: true
+```
+
 ## Auto-merge policy
 
 `auto_merge` decides whether ProPR may arm GitHub's native auto-merge on a PR whose issue carries the `auto-merge` label (set by Planner Studio, `--auto-merge` or the MCP `autoMerge` flag). The label states intent; the policy keeps a human in the loop for sensitive changes.

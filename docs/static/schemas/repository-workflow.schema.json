@@ -187,6 +187,17 @@
           }
         }
       }
+    },
+    "pull_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Pull request text settings.",
+      "properties": {
+        "refresh_description": {
+          "type": "boolean",
+          "description": "Whether ProPR revises the pull request description (and the title when it no longer fits) after a follow-up run pushes commits. Defaults to true; set false to keep the text as first written. Needs summarization.agent_alias to be configured."
+        }
+      }
     }
   }
 }
