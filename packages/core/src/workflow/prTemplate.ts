@@ -116,6 +116,7 @@ export function buildPrTemplateValues(input: PrTemplateValueInput): PrTemplateVa
         digest: (input.digest ?? '').trim(),
         session_id: input.sessionId ?? '',
         repository: input.repository ?? '',
+        plan_name: '',
     };
     return Object.fromEntries(Object.entries(values).map(([name, value]) => [name, redactSecrets(value)])) as PrTemplateValues;
 }

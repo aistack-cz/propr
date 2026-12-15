@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  PR_TEMPLATE_MAX_BYTES, PR_TEMPLATE_PLACEHOLDERS, PR_TEMPLATE_SCAFFOLD, PR_TEMPLATE_SECTIONS, PrTemplateError,
+  PR_TEMPLATE_BODY_SECTIONS, PR_TEMPLATE_MAX_BYTES, PR_TEMPLATE_PLACEHOLDERS, PR_TEMPLATE_SCAFFOLD, PR_TEMPLATE_SECTIONS, PrTemplateError,
   composePrBody, composePrTitle, composeWithRepositoryTemplate, defaultPrBody, neutralizeHtml, parsePrTemplate, renderPrTemplateSection,
   type PrBodyPiece, type PrTemplatePlaceholder, type PrTemplateValues,
 } from '../src/prTemplate.js';
@@ -9,7 +9,7 @@ import {
 const values: PrTemplateValues = {
   issue_number: '42', issue_title: 'Fix login', model: 'Claude Opus', agent: 'claude', cost: '$0.42',
   tokens: '12,345', execution_time: '4m 12s', branch: '42-fix-login', commits: '- `abc1234` Fix login',
-  files_changed: '- `src/login.ts`', summary: 'Fixed the login form.', session_id: 'session-1', repository: 'acme/app',
+  files_changed: '- `src/login.ts`', summary: 'Fixed the login form.', session_id: 'session-1', repository: 'acme/app', plan_name: '',
   digest: '### Review digest\n\n- **High risk**: none',
 };
 
@@ -169,7 +169,7 @@ test('composePrBody replaces present sections, removes empty ones and keeps defa
 });
 
 test('the digest section sits after summary; its default is the digest piece, and without one nothing is added', () => {
-  assert.deepEqual(PR_TEMPLATE_SECTIONS.slice(0, 3), ['title', 'summary', 'digest']);
+  assert.deepEqual(PR_TEMPLATE_SECTIONS.slice(0, 4), ['title', 'epic_title', 'summary', 'digest']);
   const withDigest: PrBodyPiece[] = [...pieces.slice(0, 5), { section: 'digest', text: '### Review digest\n\n- `a.ts`\n\n' }, ...pieces.slice(5)];
   // Absent from the template: the default digest follows the summary pieces, before the run section.
   assert.equal(composePrBody(withDigest, parsePrTemplate('## trailer\n'), values), [
@@ -217,4 +217,24 @@ test('placeholder matching stays linear on unterminated braces followed by white
   assert.deepEqual(parsePrTemplate(`## summary\n${hostile}`).problems, []);
   assert.equal(renderPrTemplateSection('{{ \tissue_number\t }}', values), '42');
   assert.ok(Date.now() - started < 1000);
+});
+
+test('epic_title is a section of its own and never part of the body', () => {
+  const template = parsePrTemplate('## epic_title\nfeat: {{plan_name}}\n');
+  assert.deepEqual(template.problems, []);
+  assert.equal(template.sections.epic_title, 'feat: {{plan_name}}');
+  assert.ok(!(PR_TEMPLATE_BODY_SECTIONS as readonly string[]).includes('epic_title'));
+  assert.equal(composePrBody(pieces, template, values), composePrBody(pieces, parsePrTemplate(''), values));
+});
+
+test('composePrTitle renders the epic_title section', () => {
+  const t = parsePrTemplate('## title\n{{issue_title}}\n## epic_title\nfeat: {{plan_name}}');
+  const v = { ...values, plan_name: 'Plugin system' };
+  assert.equal(composePrTitle('D', t, v, undefined, 'epic_title'), 'feat: Plugin system');
+  assert.equal(composePrTitle('D', t, v), 'Fix login');
+});
+
+test('composePrTitle without an epic_title section keeps the default', () => {
+  const t = parsePrTemplate('## title\n{{issue_title}}');
+  assert.equal(composePrTitle('D', t, values, undefined, 'epic_title'), 'D');
 });
