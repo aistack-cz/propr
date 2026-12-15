@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  committedLauncherManifest,
   ownBuildVersion,
   ownImageTags,
   ownLauncherManifest,
@@ -116,4 +117,24 @@ test('the workflow is started by hand and never publishes from upstream', async 
   for (const step of job.steps.filter(step => step.uses)) {
     assert.match(step.uses, /@[0-9a-f]{40}$/, `${step.uses} must be pinned to a commit`);
   }
+});
+
+test('the CLI starts from the committed launcher manifest, not the working tree', () => {
+  const calls = [];
+  const git = args => { calls.push(args); return '{"version":"1.0.0","images":{"agent":"propr/agent:1.0.0"}}'; };
+  const manifest = committedLauncherManifest('a'.repeat(40), git);
+  assert.deepEqual(calls, [['show', `${'a'.repeat(40)}:docker/launcher/manifest.json`]]);
+  assert.deepEqual(manifest, { version: '1.0.0', images: { agent: 'propr/agent:1.0.0' } });
+});
+
+test('the workflow fails on a failed pipe and keeps build logs out of the outputs', async () => {
+  const { parse } = await import('yaml');
+  const workflow = parse(read('.github/workflows/own-images.yml'));
+  assert.equal(workflow.defaults?.run?.shell, 'bash');
+  const [job] = Object.values(workflow.jobs);
+  const index = pattern => job.steps.findIndex(step => pattern.test(step.run ?? ''));
+  const cli = job.steps[index(/own-images\.mjs cli/)];
+  assert.doesNotMatch(cli.run, /\|\s*tee -a "\$GITHUB_OUTPUT"/);
+  assert.match(cli.run, /grep '\^tarball=' .*>> "\$GITHUB_OUTPUT"/);
+  assert.ok(index(/own-images\.mjs cli/) < index(/build-images\.sh/), 'the CLI is built before build-images.sh rewrites the launcher manifest');
 });

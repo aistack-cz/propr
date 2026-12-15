@@ -62,7 +62,9 @@ manifest; switch back to stable first.
 
 - `docker ps` (or `podman ps`) shows the app containers on
   `ghcr.io/<owner>/propr/app:<version>` and the UI on `.../ui:<version>`.
-- Settings → About & updates, or the API `/health`, shows the built commit.
+- The API's `/health` response shows the built commit in `build.sha`.
+  Settings → About & updates shows only the package version, the same as the
+  release.
 - The logs of the API and the daemon show the migrations finished, with no
   migration errors.
 - The UI loads and lists the repositories and the recent tasks.

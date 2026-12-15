@@ -10,7 +10,8 @@
  *
  * A build is `<package version>-g<short sha>` and is published as
  * ghcr.io/<owner>/propr/{app,ui}. The agent, docs and other images stay the
- * ones the checked-in launcher manifest names. Images are built by
+ * ones the committed launcher manifest names (read from git, because
+ * build-images.sh rewrites the working-tree copy). Images are built by
  * scripts/build-images.sh and the package by build-publish.mjs, unchanged.
  */
 
@@ -46,6 +47,13 @@ export function ownLauncherManifest(base, { namespace, version, sha }) {
   return { ...base, version, git_sha: sha, registry: namespace, images };
 }
 
+const runGit = args => execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' });
+
+/** The launcher manifest as committed at <sha>; build-images.sh rewrites the working-tree file. */
+export function committedLauncherManifest(sha, git = runGit) {
+  return JSON.parse(git(['show', `${sha}:docker/launcher/manifest.json`]));
+}
+
 function readJson(path) {
   return JSON.parse(readFileSync(join(repoRoot, path), 'utf8'));
 }
@@ -57,7 +65,7 @@ function planFor(sha, owner) {
 
 async function buildCli(plan, outDir) {
   const { buildStandalonePackage } = await import('../packages/cli/scripts/build-publish.mjs');
-  const manifest = ownLauncherManifest(readJson('docker/launcher/manifest.json'), plan);
+  const manifest = ownLauncherManifest(committedLauncherManifest(plan.sha), plan);
   const { stageDir } = await buildStandalonePackage({ version: plan.version, manifest });
   mkdirSync(outDir, { recursive: true });
   const packed = JSON.parse(execFileSync('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', outDir], {

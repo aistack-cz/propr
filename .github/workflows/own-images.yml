@@ -21,6 +21,11 @@ on:
 permissions:
   contents: read
 
+# bash -eo pipefail: a failing command before `| tee` fails the step.
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: own-images
   cancel-in-progress: false
@@ -56,6 +61,17 @@ jobs:
           OWNER: ${{ github.repository_owner }}
         run: node scripts/own-images.mjs plan --sha "$(git rev-parse HEAD)" --owner "$OWNER" | tee -a "$GITHUB_OUTPUT"
 
+      # Before the image build: build-images.sh rewrites the launcher manifest.
+      # Only the tarball line goes to the outputs; the rest is build log.
+      - name: Build the matching CLI package
+        id: cli
+        env:
+          OWNER: ${{ github.repository_owner }}
+          SHA: ${{ steps.plan.outputs.sha }}
+        run: |
+          node scripts/own-images.mjs cli --sha "$SHA" --owner "$OWNER" --out "$RUNNER_TEMP/own-cli" | tee "$RUNNER_TEMP/own-cli.log"
+          grep '^tarball=' "$RUNNER_TEMP/own-cli.log" >> "$GITHUB_OUTPUT"
+
       - name: Build the app and UI images for linux/amd64
         env:
           DOCKERHUB_NS: ${{ steps.plan.outputs.namespace }}
@@ -74,13 +90,6 @@ jobs:
         run: |
           docker run --rm --network none --pull never --entrypoint node "$NS/app:$SHA" \
             -e 'process.exit(process.env.PROPR_BUILD_SHA === process.argv[1] ? 0 : 1)' "$SHA"
-
-      - name: Build the matching CLI package
-        id: cli
-        env:
-          OWNER: ${{ github.repository_owner }}
-          SHA: ${{ steps.plan.outputs.sha }}
-        run: node scripts/own-images.mjs cli --sha "$SHA" --owner "$OWNER" --out "$RUNNER_TEMP/own-cli" | tee -a "$GITHUB_OUTPUT"
 
       - name: Log in to ghcr.io with isolated credentials
         env:
