@@ -45,8 +45,10 @@ export interface PullRequestTextContext {
 
 /** `[…] ` prefix ProPR and people put in front of titles; kept verbatim. */
 const BRACKET_PREFIX = /^\[[^\]\n]*\]\s*/;
-/** `type(scope)!: ` conventional prefix; a title with one keeps one. */
-const CONVENTIONAL_PREFIX = /^[a-z]+(?:\([^)\n]*\))?!?:\s+\S/i;
+/** `type(scope)!: ` conventional prefix (types such as `i18n` or `deps-dev` included); a title with one keeps one. */
+const CONVENTIONAL_PREFIX = /^[a-z][a-z0-9-]*(?:\([^)\n]*\))?!?:\s+\S/i;
+/** GitHub's revert title names the reverted PR; rewriting it would lose that. */
+const REVERT_TITLE = /^Revert "/;
 
 function dataBlock(name: string, content: string): string {
     return `=== BEGIN ${name} ===\n${content}\n=== END ${name} ===`;
@@ -100,6 +102,7 @@ export function parsePullRequestTextReply(reply: string): PullRequestTextReply {
 
 /** The proposed title when it keeps the current one's format, otherwise the current title. */
 export function acceptRevisedTitle(current: string, proposed: string): string {
+    if (REVERT_TITLE.test(current)) return current;
     const next = proposed.trim();
     if (!next || next.includes('\n') || next.length > PR_TITLE_MAX_LENGTH) return current;
     const prefix = BRACKET_PREFIX.exec(current)?.[0].trimEnd() ?? '';
@@ -132,7 +135,7 @@ export async function revisePullRequestText(input: PullRequestTextInput, context
         }), timeoutMs);
         const parsed = parsePullRequestTextReply(reply);
         if (!parsed) {
-            log.warn({ taskId: context.taskId, prNumber: context.prNumber, reply: reply.slice(0, 200) }, 'Pull request text reply was unusable; the PR text stays');
+            log.warn({ taskId: context.taskId, prNumber: context.prNumber, reply: redactSecrets(reply).slice(0, 200) }, 'Pull request text reply was unusable; the PR text stays');
             return null;
         }
         if (parsed.kind === 'unchanged') return null;
@@ -141,9 +144,11 @@ export async function revisePullRequestText(input: PullRequestTextInput, context
             log.warn({ taskId: context.taskId, prNumber: context.prNumber, length: body.length }, 'Revised pull request body is too long; the PR text stays');
             return null;
         }
-        return { title: acceptRevisedTitle(input.title, parsed.title), body };
+        // A redacted marker must never become the title: keep the current one instead.
+        const title = redactSecrets(parsed.title) === parsed.title ? acceptRevisedTitle(input.title, parsed.title) : input.title;
+        return { title, body };
     } catch (error) {
-        log.warn({ taskId: context.taskId, prNumber: context.prNumber, error: (error as Error).message }, 'Pull request text revision failed; the PR text stays');
+        log.warn({ taskId: context.taskId, prNumber: context.prNumber, error: redactSecrets((error as Error).message) }, 'Pull request text revision failed; the PR text stays');
         return null;
     }
 }

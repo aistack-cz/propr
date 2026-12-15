@@ -61,6 +61,19 @@ test('acceptRevisedTitle keeps the title format', () => {
     assert.equal(acceptRevisedTitle('x', 'y'.repeat(257)), 'x');
 });
 
+test('acceptRevisedTitle leaves revert titles alone', () => {
+    assert.equal(acceptRevisedTitle('Revert "fix: y"', 'fix: y'), 'Revert "fix: y"');
+    assert.equal(acceptRevisedTitle('Revert "fix: y"', 'Revert "fix: z"'), 'Revert "fix: y"');
+});
+
+test('acceptRevisedTitle treats digits and hyphens as part of a conventional type', () => {
+    assert.equal(acceptRevisedTitle('i18n: add cs', 'Add Czech'), 'i18n: add cs');
+    assert.equal(acceptRevisedTitle('i18n: add cs', 'i18n: add Czech'), 'i18n: add Czech');
+    assert.equal(acceptRevisedTitle('chore(deps-dev): bump x', 'Bump x and y'), 'chore(deps-dev): bump x');
+    assert.equal(acceptRevisedTitle('chore(deps-dev): bump x', 'chore(deps-dev): bump x and y'), 'chore(deps-dev): bump x and y');
+    assert.equal(acceptRevisedTitle('deps-dev: bump x', 'Bump x and y'), 'deps-dev: bump x');
+});
+
 test('the prompt carries every input as delimited data and states the reply format', () => {
     const prompt = buildPullRequestTextPrompt(input);
     for (const part of [input.title, input.body, input.commits[1], input.files[0].path, input.followUpSummary]) {
@@ -110,6 +123,12 @@ test('revisePullRequestText redacts secrets in the body', async () => {
     assert.ok(result);
     assert.ok(!result.body.includes(token));
     assert.match(result.body, /REDACTED/);
+});
+
+test('revisePullRequestText keeps the current title when the proposed one holds a secret', async () => {
+    const token = `ghp_${'a1B2c3D4e5'.repeat(4)}`;
+    const result = await revisePullRequestText(input, context, deps(tagged(`fix: use ${token}`, 'New body')).deps);
+    assert.deepEqual(result, { title: input.title, body: 'New body' });
 });
 
 test('revisePullRequestText gives null when there is nothing to write', async () => {
