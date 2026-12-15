@@ -90,3 +90,30 @@ test('plan prints the workflow outputs', () => {
     `release_tag=own-${version}-g892f1e3`,
   ]);
 });
+
+test('the workflow is started by hand and never publishes from upstream', async () => {
+  const { parse } = await import('yaml');
+  const workflow = parse(read('.github/workflows/own-images.yml'));
+  assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch']);
+  assert.equal(workflow.on.workflow_dispatch.inputs.ref.default, 'main');
+  assert.deepEqual(workflow.permissions, { contents: 'read' });
+  const jobs = Object.values(workflow.jobs);
+  assert.equal(jobs.length, 1);
+  const [job] = jobs;
+  assert.match(job.if, /github\.repository != 'integry\/propr'/);
+  assert.equal(job['runs-on'], 'ubuntu-24.04');
+  assert.deepEqual(job.permissions, { contents: 'write', packages: 'write' });
+
+  const runs = job.steps.map(step => step.run ?? '').join('\n');
+  assert.match(runs, /build-images\.sh --sha-only --only app,ui --platform linux\/amd64/);
+  assert.match(runs, /own-images\.mjs plan/);
+  assert.match(runs, /own-images\.mjs cli/);
+  assert.match(runs, /--clobber/);
+  assert.match(runs, /--prerelease/);
+  assert.match(runs, /--password-stdin/);
+  const text = read('.github/workflows/own-images.yml');
+  assert.doesNotMatch(text, /docker\.io|DOCKERHUB_TOKEN|DOCKERHUB_USERNAME/);
+  for (const step of job.steps.filter(step => step.uses)) {
+    assert.match(step.uses, /@[0-9a-f]{40}$/, `${step.uses} must be pinned to a commit`);
+  }
+});

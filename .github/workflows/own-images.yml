@@ -1,0 +1,154 @@
+name: Own Images
+
+# Builds the app and UI images of one commit of a fork and publishes them to
+# ghcr.io/<owner>/propr/{app,ui} as <version>-g<short sha> and sha-<sha>, with
+# a propr-cli package whose launcher manifest names those images. The package
+# is attached to a prerelease own-<version>-g<short sha>, so a host installs
+# it with `npm i -g <asset URL>` and `propr start` runs these images. The
+# agent, docs and other images stay the ones the launcher manifest names.
+# Started by hand only; see docs/operations/own-images.md. The decisions live
+# in scripts/own-images.mjs, tested by test/ownImages.test.mjs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit to build'
+        required: true
+        default: 'main'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: own-images
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish app and UI images
+    if: github.repository != 'integry/propr'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout the requested commit with no persisted credential
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Plan the build
+        id: plan
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: node scripts/own-images.mjs plan --sha "$(git rev-parse HEAD)" --owner "$OWNER" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Build the app and UI images for linux/amd64
+        env:
+          DOCKERHUB_NS: ${{ steps.plan.outputs.namespace }}
+          GIT_SHA: ${{ steps.plan.outputs.sha }}
+          IMAGE_SOURCE: https://github.com/${{ github.repository }}
+          IMAGE_URL: https://github.com/${{ github.repository }}
+        run: |
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          export BUILD_DATE
+          ./scripts/build-images.sh --sha-only --only app,ui --platform linux/amd64
+
+      - name: Check the app reports the built commit
+        env:
+          NS: ${{ steps.plan.outputs.namespace }}
+          SHA: ${{ steps.plan.outputs.sha }}
+        run: |
+          docker run --rm --network none --pull never --entrypoint node "$NS/app:$SHA" \
+            -e 'process.exit(process.env.PROPR_BUILD_SHA === process.argv[1] ? 0 : 1)' "$SHA"
+
+      - name: Build the matching CLI package
+        id: cli
+        env:
+          OWNER: ${{ github.repository_owner }}
+          SHA: ${{ steps.plan.outputs.sha }}
+        run: node scripts/own-images.mjs cli --sha "$SHA" --owner "$OWNER" --out "$RUNNER_TEMP/own-cli" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Log in to ghcr.io with isolated credentials
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/own-images-docker-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
+          install -d -m 700 "$DOCKER_CONFIG"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+
+      - name: Tag and push the images
+        env:
+          NS: ${{ steps.plan.outputs.namespace }}
+          SHA: ${{ steps.plan.outputs.sha }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          for image in app ui; do
+            for tag in "$VERSION" "sha-$SHA"; do
+              docker tag "$NS/$image:$SHA" "$NS/$image:$tag"
+              docker push "$NS/$image:$tag"
+            done
+          done
+
+      - name: Attach the CLI package to the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NS: ${{ steps.plan.outputs.namespace }}
+          SHA: ${{ steps.plan.outputs.sha }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          RELEASE_TAG: ${{ steps.plan.outputs.release_tag }}
+          TARBALL: ${{ steps.cli.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          ASSET_URL="https://github.com/$REPO/releases/download/$RELEASE_TAG/$(basename "$TARBALL")"
+          NOTES="$RUNNER_TEMP/own-release-notes.md"
+          {
+            echo "Images built from $SHA:"
+            echo
+            echo "- \`$NS/app:$VERSION\`"
+            echo "- \`$NS/ui:$VERSION\`"
+            echo
+            echo "Install the matching CLI, then restart the stack:"
+            echo
+            echo "\`\`\`"
+            echo "npm i -g $ASSET_URL"
+            echo "\`\`\`"
+          } > "$NOTES"
+          if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$TARBALL" --clobber --repo "$REPO"
+          else
+            gh release create "$RELEASE_TAG" "$TARBALL" --repo "$REPO" --prerelease \
+              --target "$SHA" --title "ProPR $VERSION" --notes-file "$NOTES"
+          fi
+          cat "$NOTES" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove isolated credentials
+        if: always()
+        run: |
+          if [ -z "${DOCKER_CONFIG:-}" ]; then
+            exit 0
+          fi
+          if [ -z "${RUNNER_TEMP:-}" ] || [[ "$DOCKER_CONFIG" != "$RUNNER_TEMP"/own-images-docker-* ]]; then
+            echo "Refusing to clean unexpected Docker config path: $DOCKER_CONFIG" >&2
+            exit 1
+          fi
+          docker logout ghcr.io >/dev/null 2>&1 || true
+          rm -rf -- "$DOCKER_CONFIG"
