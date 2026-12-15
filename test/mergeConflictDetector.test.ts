@@ -334,23 +334,26 @@ describe('mergeConflictDetector - pull_request events', () => {
         assert.equal(result, null);
     });
 
-    test('closed and draft PRs are skipped with a reason', async () => {
-        routeGitHub({ 42: [{ state: 'closed' }], 43: [{ draft: true }] });
+    test('closed PRs are skipped with a reason', async () => {
+        routeGitHub({ 42: [{ state: 'closed' }] });
         const closed = await handlePullRequestConflictDetection(createMockPREvent(), createMockRedis(), 'cid', deps);
-        const draft = await handlePullRequestConflictDetection(createMockPREvent({ prNumber: 43 }), createMockRedis(), 'cid', deps);
         assert.equal(closed?.reason, 'pull_request_closed');
-        assert.equal(draft?.reason, 'draft_pull_request');
         assert.equal(mockQueueAdd.mock.callCount(), 0);
     });
 
-    test('a PR converted to draft while mergeability is polled is skipped without reserving an attempt', async () => {
+    test('a conflicted draft PR is queued', async () => {
+        routeGitHub({ 43: [{ draft: true }] });
+        const result = await handlePullRequestConflictDetection(createMockPREvent({ prNumber: 43 }), createMockRedis(), 'cid', deps);
+        assert.equal(result?.outcome, 'queued');
+        assert.equal(mockQueueAdd.mock.callCount(), 1);
+    });
+
+    test('a PR converted to draft while mergeability is polled is still queued', async () => {
         routeGitHub({ 42: [{ mergeable: null }, { mergeable: false, draft: true }] });
-        const redis = createMockRedis();
-        const result = await handlePullRequestConflictDetection(createMockPREvent(), redis, 'cid', deps);
-        assert.equal(result?.reason, 'draft_pull_request');
+        const result = await handlePullRequestConflictDetection(createMockPREvent(), createMockRedis(), 'cid', deps);
+        assert.equal(result?.outcome, 'queued');
         assert.deepEqual(sleeps, [2000]);
-        assert.equal(redis.eval.mock.callCount(), 0);
-        assert.equal(mockQueueAdd.mock.callCount(), 0);
+        assert.equal(mockQueueAdd.mock.callCount(), 1);
     });
 
     test('a clean PR is skipped with not_conflicted', async () => {
@@ -519,13 +522,13 @@ describe('mergeConflictDetector - push events', () => {
         assert.equal(mockOctokit.request.mock.callCount(), 0);
     });
 
-    test('drafts and unmanaged PRs never cause detail reads, and unknown mergeability waits for a later sweep', async () => {
+    test('conflicted drafts are queued from the fan-out, unmanaged PRs never cause detail reads, and unknown mergeability waits for a later sweep', async () => {
         routeGitHub({ 1: [{ mergeable: null }], 2: [{ draft: true }], 3: [{ labels: [] }] });
         const results = await handlePushConflictDetection(createMockPushEvent(), createMockRedis(), 'cid', deps);
-        assert.deepEqual(results.map(result => result.reason), ['mergeability_unknown', 'not_propr_pull_request']);
+        assert.deepEqual(results.map(result => result.reason ?? result.outcome), ['mergeability_unknown', 'queued', 'not_propr_pull_request']);
         assert.equal(mockOctokit.graphql.mock.callCount(), 1);
         assert.equal(mockOctokit.request.mock.callCount(), 0);
-        assert.equal(mockQueueAdd.mock.callCount(), 0);
+        assert.equal(mockQueueAdd.mock.callCount(), 1);
     });
 
     test('coalesces pushes per base branch and runs a trailing sweep', async context => {

@@ -24,7 +24,6 @@ export { CONFLICT_PUSH_DEBOUNCE_MS, debounceConflictPush } from './mergeConflict
  * always be explained from the logs:
  * - auto_resolve_disabled: the effective repository/instance setting is off
  * - pull_request_closed: the PR is no longer open
- * - draft_pull_request: drafts are left alone until they are ready for review
  * - fork_pull_request: the head repository no longer exists, so nothing can be pushed
  * - not_propr_pull_request: no pr_label, processing label, llm-* label or tasks row
  * - mergeability_unknown: GitHub still had not computed mergeability after polling
@@ -35,7 +34,6 @@ export { CONFLICT_PUSH_DEBOUNCE_MS, debounceConflictPush } from './mergeConflict
 export type ConflictSkipReason =
     | 'auto_resolve_disabled'
     | 'pull_request_closed'
-    | 'draft_pull_request'
     | 'fork_pull_request'
     | 'not_propr_pull_request'
     | 'mergeability_unknown'
@@ -283,7 +281,6 @@ export async function maybeQueueConflictResolution(options: MaybeQueueConflictRe
     const first = options.pullRequest ?? await read();
 
     if (first.state !== 'open') return skip(log, context, 'pull_request_closed');
-    if (first.draft) return skip(log, context, 'draft_pull_request');
     if (!first.head.repo) return skip(log, context, 'fork_pull_request', { headRef: first.head.ref });
     if (!await isProprManagedPullRequest({ repository, prNumber, labels: first.labels }, deps)) {
         return skip(log, context, 'not_propr_pull_request', { labels: normalizeLabelNames(first.labels) });
@@ -291,8 +288,6 @@ export async function maybeQueueConflictResolution(options: MaybeQueueConflictRe
 
     const { pr, mergeability } = await pollMergeability(read, deps, first);
     if (pr.state !== 'open') return skip(log, context, 'pull_request_closed');
-    // Polling may return a newer read; the PR can be converted to draft meanwhile.
-    if (pr.draft) return skip(log, context, 'draft_pull_request');
     if (mergeability === 'unknown') {
         return skip(log, context, 'mergeability_unknown', { mergeableState: pr.mergeable_state ?? null, headSha: pr.head.sha, baseSha: pr.base.sha });
     }
@@ -357,7 +352,6 @@ interface FanoutPage {
             pageInfo: { hasNextPage: boolean; endCursor: string | null };
             nodes: Array<{
                 number: number;
-                isDraft: boolean;
                 mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
                 labels: { nodes: Array<{ name: string }> };
                 headRefName: string;
@@ -375,7 +369,7 @@ const FANOUT_QUERY = `query ConflictSweep($owner: String!, $repo: String!, $base
         pullRequests(states: OPEN, baseRefName: $base, first: $first, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
             pageInfo { hasNextPage endCursor }
             nodes {
-                number isDraft mergeable
+                number mergeable
                 labels(first: 100) { nodes { name } }
                 headRefName headRefOid headRepository { id }
                 baseRefName baseRefOid
@@ -411,7 +405,7 @@ async function listFanoutPage(octokit: Octokit, options: FanoutOptions, log: Ret
     await redisClient.set(cursorKey, next ?? '', 'EX', FANOUT_CURSOR_TTL_SECONDS).catch(error => {
         log.warn({ owner, repoName, baseBranch, error: (error as Error).message }, 'Could not save the merge conflict sweep cursor');
     });
-    return (page?.nodes ?? []).filter(pr => pr && !pr.isDraft && pr.headRepository).map(pr => ({
+    return (page?.nodes ?? []).filter(pr => pr && pr.headRepository).map(pr => ({
         number: pr.number,
         state: 'open',
         labels: pr.labels.nodes,
