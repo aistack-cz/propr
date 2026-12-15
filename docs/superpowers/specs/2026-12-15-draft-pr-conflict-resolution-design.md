@@ -44,7 +44,7 @@ requests, epic pull requests included, while pull requests that are not drafts b
 - `isProprManagedPullRequest` also accepts a pull request whose head branch is an epic branch (`isEpicBranch`) held by a
   plan, using `resolveEpicPullRequestPlan`. The head branch is passed in by callers that have it (automatic detection,
   `/merge`). The lookup runs only for epic branch names, after the label checks, and a failed lookup counts as not
-  managed, like the task-row lookup. It is injectable through `MergeConflictDetectionDeps` for tests.
+  managed, like the task-row lookup. Tests mock the lookup module, as the existing tests mock the database.
 
 Docs: drop the `draft_pull_request` row from the skip-reason table in `docs/docs/features/pr-followup.md` and say that
 drafts, epic pull requests included, are resolved like any other ProPR pull request.
