@@ -160,7 +160,6 @@ test('bodyGuardViolation requires the same closing references', () => {
     assert.equal(bodyGuardViolation(old, 'Text changed\n\nfixes ACME/other#3\n\nresolves #12'), null);
     assert.equal(bodyGuardViolation(old, 'Closes #12\n\nText'), 'closing-references');
     assert.equal(bodyGuardViolation(old, `${old}\n\nResolved #99`), 'closing-references');
-    assert.equal(bodyGuardViolation('Text', 'Text, see #4'), null);
 });
 
 test('bodyGuardViolation requires every HTML comment to stay', () => {
@@ -208,4 +207,21 @@ test('bodyGuardViolation reads a reference without a space after the colon and w
 
 test('the prompt asks to keep HTML comments and issue references as written', () => {
     assert.match(buildPullRequestTextPrompt(input), /HTML comments and issue references \(such as "Closes #12" or "Addresses #5"\) exactly as written/);
+});
+
+test('bodyGuardViolation rejects any issue reference the current body lacks', () => {
+    assert.equal(bodyGuardViolation('Text', 'Text\n\nfixes#12'), 'issue-references');
+    assert.equal(bodyGuardViolation('Text', 'Text, see #7'), 'issue-references');
+    assert.equal(bodyGuardViolation('Text', 'Text, see acme/repo#7'), 'issue-references');
+    assert.equal(bodyGuardViolation('Text', 'Text, see https://github.com/acme/repo/pull/7'), 'issue-references');
+    assert.equal(bodyGuardViolation('Follows #7', 'Now follows #7 and keeps it'), null);
+    assert.equal(bodyGuardViolation('See https://github.com/acme/repo/pull/7', 'Builds on acme/repo#7'), null);
+    assert.equal(bodyGuardViolation('Follows #7\n\nMore', 'More'), null);
+    assert.equal(bodyGuardViolation('Text', 'Text in abc#12'), null);
+});
+
+test('bodyGuardViolation passes a typical revised body', () => {
+    const current = '## Summary\n\nKeeps the dialog open.\n\nCloses #12\n\nFollows #7, thanks @alice.\n\n<!-- propr-continuation:{"pr":3} -->';
+    const revised = '## Summary\n\nKeeps the dialog open and restores focus.\n\n- Focus returns to the first field.\n\nCloses #12\n\nFollows #7, thanks @alice.\n\n<!-- propr-continuation:{"pr":3} -->';
+    assert.equal(bodyGuardViolation(current, revised), null);
 });

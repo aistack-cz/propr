@@ -58,6 +58,8 @@ const ISSUE_REFERENCE = String.raw`[*_]{0,2}(?::[*_]{0,2}\s*|\s+)((?:[\w.-]+\/[\
 const CLOSING_REFERENCE = new RegExp(String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)${ISSUE_REFERENCE}`, 'gi');
 /** ProPR's `Addresses #n` link, read for the linked issue; kept apart so it cannot turn into a closing one. */
 const ADDRESS_REFERENCE = new RegExp(String.raw`\baddress(?:e[sd])?${ISSUE_REFERENCE}`, 'gi');
+/** Any issue or PR reference, keyword or not (`fixes#12` too): other readers of the body parse them loosely. */
+const ANY_ISSUE_REFERENCE = /https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:issues|pull)\/(\d+)|([\w.-]+)\/([\w.-]+)#(\d+)\b|(?:(?<![\w/])|(?<=\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|address(?:e[sd])?)))#(\d+)\b/gi;
 const ISSUE_URL = /^https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)$/i;
 /** Markers ProPR and other tools keep in the body, such as the continuation and preview slots. */
 const HTML_COMMENT = /<!--[\s\S]*?-->/g;
@@ -72,6 +74,15 @@ function issueReferences(body: string, pattern: RegExp): Set<string> {
     }));
 }
 
+function allIssueReferences(body: string): Set<string> {
+    return new Set(Array.from(body.matchAll(ANY_ISSUE_REFERENCE), (match) => {
+        const [, urlOwner, urlRepo, urlNumber, owner, repo, number, bare] = match;
+        if (urlNumber) return `${urlOwner}/${urlRepo}#${urlNumber}`.toLowerCase();
+        if (number) return `${owner}/${repo}#${number}`.toLowerCase();
+        return `#${bare}`;
+    }));
+}
+
 function sameSet(a: Set<string>, b: Set<string>): boolean {
     return a.size === b.size && [...a].every(item => b.has(item));
 }
@@ -80,7 +91,7 @@ function mentions(body: string): Set<string> {
     return new Set(Array.from(body.matchAll(MENTION), match => match[1].toLowerCase()));
 }
 
-export type BodyGuardViolation = 'closing-references' | 'html-comments' | 'mentions';
+export type BodyGuardViolation = 'closing-references' | 'issue-references' | 'html-comments' | 'mentions';
 
 /**
  * Why the revised body must not replace the current one, or null. Code reads
@@ -91,6 +102,9 @@ export function bodyGuardViolation(current: string, revised: string): BodyGuardV
     for (const pattern of [CLOSING_REFERENCE, ADDRESS_REFERENCE]) {
         if (!sameSet(issueReferences(current, pattern), issueReferences(revised, pattern))) return 'closing-references';
     }
+    // Dropping a plain reference is fine; adding one could become a link another reader acts on.
+    const knownReferences = allIssueReferences(current);
+    if ([...allIssueReferences(revised)].some(reference => !knownReferences.has(reference))) return 'issue-references';
     let rest = revised;
     for (const comment of current.match(HTML_COMMENT) ?? []) {
         const index = rest.indexOf(comment);
