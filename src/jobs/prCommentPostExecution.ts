@@ -49,6 +49,7 @@ import { savePublicationCheckpoint } from './prContinuation.js';
 import { followUpWorkHistoryMetadata } from './prCommentPostExecutionHistory.js';
 import { autoAssignFollowUpPullRequest } from './prCommentAutoAssignment.js';
 import { followUpReviewDigestSection } from './reviewDigestLazy.js';
+import { refreshFollowUpPullRequestText } from './followUpPullRequestTextRefresh.js';
 import type { LinkedIssueReference } from '../github/prAutoAssignment.js';
 
 export interface PostExecutionState {
@@ -119,6 +120,8 @@ export interface PostExecutionParams {
     reportsBlockers?: boolean;
     /** `review` from the run's workflow snapshot. */
     review?: ReviewConfig;
+    /** `pull_request.refresh_description` from the run's workflow; unset (recovery) means on. */
+    refreshPullRequestText?: boolean;
 }
 
 interface UndoContextParams {
@@ -406,6 +409,7 @@ async function publishPostExecution(params: PostExecutionParams, taskUrl: string
         });
         await markExecutionHandoffCommentPublished(state, completionComment.data.html_url);
         correlatedLogger.info({ pullRequestNumber, commitHash: commitResult?.commitHash, commentUrl: completionComment.data.html_url, partial, terminationReason }, partial ? 'Published partial follow-up changes after interrupted execution' : 'Successfully applied follow-up changes');
+        await refreshFollowUpPullRequestText(params, { octokit: state.octokit, commitResult, changesSummary, commitMessage });
 
         if (unprocessedReviewComments.length > 0) {
             await markReviewFindingsProcessed(unprocessedReviewComments, {

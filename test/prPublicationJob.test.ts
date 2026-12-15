@@ -8,7 +8,7 @@ import { AgentRunSpecBuilder, agentRunNetwork } from '../packages/core/src/agent
 import { SpritesRuntime } from '../packages/core/src/agents/runtime/spritesRuntime.js';
 import { WORKSPACE_TRANSPORT_RESULT_DIR, WORKSPACE_TRANSPORT_SCRIPT } from '../packages/core/src/git/workspaceTransportScript.js';
 import { FakeSpriteOrganization } from './helpers/fakeSprites.js';
-import { refineWorkflowPreviews, repositoryWorkflowPrompt, loadRepositoryWorkflow, WORKFLOW_MAX_BYTES, WORKFLOW_PATH, RepositoryWorkflowPolicyError } from '../packages/core/src/workflow/repositoryWorkflow.js';
+import { refineWorkflowPreviews, refreshesPullRequestText, repositoryWorkflowPrompt, loadRepositoryWorkflow, WORKFLOW_MAX_BYTES, WORKFLOW_PATH, RepositoryWorkflowPolicyError } from '../packages/core/src/workflow/repositoryWorkflow.js';
 import type { ResolvedRepositoryWorkflow } from '../packages/core/src/workflow/repositoryWorkflow.js';
 import { executeWithRepositoryWorkflow } from '../packages/core/src/workflow/workflowExecution.js';
 import { executeWithNetworkPolicy, networkEgressReportFromError } from '../packages/core/src/network/egressExecution.js';
@@ -131,7 +131,7 @@ await mock.module('@propr/core', { namedExports: {
     ensureGitRepository: noOp, createLogFiles: noOp, UsageLimitError: class extends Error {},
     recordLLMMetrics: noOp, loadPrimaryProcessingLabels: async () => ['propr'],
     loadRepositoryVisualPreviewSettings: async () => ({ enabled: true, types: ['image'] }),
-    refineWorkflowPreviews, repositoryWorkflowPrompt,
+    refineWorkflowPreviews, refreshesPullRequestText, repositoryWorkflowPrompt,
     loadRepositoryWorkflow, loadSettings: async () => ({}), WORKFLOW_MAX_BYTES, WORKFLOW_PATH, RepositoryWorkflowPolicyError,
     executeWithRepositoryWorkflow, withRepositoryWorkflowSlot, releaseRepositoryWorkflowSlot, forgetRepositoryWorkflowWaiter, RepositoryWorkflowCapacityError, RepositoryWorkflowLeaseLostError: class extends Error {},
     reconcileRepositoryWorkflowSlot: async (limit: number | undefined) => {

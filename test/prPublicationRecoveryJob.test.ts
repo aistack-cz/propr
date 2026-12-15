@@ -1,6 +1,6 @@
 import * as admissionNesting from '../packages/core/src/agents/agentRunNesting.js';
 import assert from 'node:assert/strict';
-import { refineWorkflowPreviews, repositoryWorkflowPrompt } from '../packages/core/src/workflow/repositoryWorkflow.js';
+import { refineWorkflowPreviews, refreshesPullRequestText, repositoryWorkflowPrompt } from '../packages/core/src/workflow/repositoryWorkflow.js';
 import { after, beforeEach, mock, test } from 'node:test';
 import knex from 'knex';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -113,7 +113,7 @@ await mock.module('@propr/core', { namedExports: {
     ensureGitRepository: async () => { calls.push({ operation: 'ensureGitRepository', args: [] }); }, createLogFiles: noOp, UsageLimitError: class extends Error {},
     recordLLMMetrics: noOp, loadPrimaryProcessingLabels: async () => ['propr'], sanitizeAgentReport,
     loadRepositoryVisualPreviewSettings: noOp,
-    refineWorkflowPreviews, repositoryWorkflowPrompt,
+    refineWorkflowPreviews, refreshesPullRequestText, repositoryWorkflowPrompt,
     prepareVisualPreviewEvidence: async () => { calls.push({ operation: 'prepareVisualPreviewEvidence', args: [] }); return { evidence: { assets: [], toolSuggestions: [] } }; },
     cleanupPreparedVisualPreviewEvidence: noOp,
     appendVisualPreviewSection: (body: string) => body,
