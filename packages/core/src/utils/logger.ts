@@ -1,7 +1,8 @@
 import { captureApplicationRecord } from '../diagnostics/managedLogRuntime.js';
-import { pino, Logger, LoggerOptions } from 'pino';
+import { pino, DestinationStream, Logger, LoggerOptions } from 'pino';
 import { v4 as uuidv4 } from 'uuid';
 import { redactVisualPreviewValue } from '../services/visualPreviewPaths.js';
+import { openServiceLogFile } from './serviceLogFile.js';
 
 const logLevel: string = process.env.LOG_LEVEL ?? 'info';
 
@@ -26,6 +27,23 @@ const baseOptions: LoggerOptions = {
     level: logLevel,
 };
 
+/**
+ * stdout, plus the service's own log file when this process is a long-running
+ * service (see serviceLogFile.ts), so its logs outlive the container. A plain
+ * tee rather than pino.multistream, whose per-stream level would drop debug.
+ */
+function productionDestination(): DestinationStream | undefined {
+    const serviceLog = openServiceLogFile(process.env, process.argv[1], process.cwd());
+    if (!serviceLog) return undefined;
+    const stdout = pino.destination(1);
+    return {
+        write(line: string): void {
+            stdout.write(line);
+            serviceLog.write(line);
+        },
+    };
+}
+
 const baseLogger: Logger = process.env.NODE_ENV !== 'production'
     ? pino({
         ...baseOptions,
@@ -40,7 +58,7 @@ const baseLogger: Logger = process.env.NODE_ENV !== 'production'
         },
     })
     : logFileDescriptor === 1
-        ? pino(baseOptions)
+        ? pino(baseOptions, productionDestination())
         : pino(baseOptions, pino.destination(logFileDescriptor));
 
 /**
