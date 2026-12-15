@@ -60,7 +60,7 @@ export async function handleMergeCommand(
     }
 
     // Defense in depth: never enqueue merge work for a PR that was not opted into ProPR.
-    if (!await isProprManagedPullRequest({ repository, prNumber, labels: pr.labels })) {
+    if (!await isProprManagedPullRequest({ repository, prNumber, labels: pr.labels, headBranch: pr.head.ref })) {
         log.info({ repository, pullNumber: prNumber, trigger: 'comment', reason: 'not_propr_pull_request', labels: normalizeLabelNames(pr.labels) }, '/merge command: PR is not ProPR-managed, skipping');
         return { outcome: 'skipped', reason: 'not_propr_pull_request', prNumber, repository };
     }

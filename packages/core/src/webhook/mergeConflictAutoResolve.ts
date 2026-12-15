@@ -12,6 +12,7 @@ import {
     type EffectiveAutoResolveMergeConflicts,
 } from '../config/mergeConflictSettings.js';
 import { getIssueQueue } from '../queue/taskQueue.js';
+import { isEpicBranch } from '../services/epicPRService.js';
 import { getMergeConflictAttemptsKey, getMergeConflictIdempotencyKey } from '../utils/constants.js';
 import type { MergeConflictJobData } from '../queue/taskQueue.types.js';
 
@@ -128,11 +129,12 @@ async function defaultHasTaskForPullRequest(repository: string, prNumber: number
 
 /**
  * A PR is ProPR-managed when it carries the PR label, a processing label (or the
- * AI primary tag), an `llm-*` model label, or ProPR has a task row for it.
+ * AI primary tag), an `llm-*` model label, is the epic PR of a plan (its head
+ * branch is an epic branch a plan holds), or ProPR has a task row for it.
  * Human pull requests have none of these and stay untouched.
  */
 export async function isProprManagedPullRequest(
-    options: { repository: string; prNumber: number; labels: unknown },
+    options: { repository: string; prNumber: number; labels: unknown; headBranch?: string | null },
     deps: MergeConflictDetectionDeps = {}
 ): Promise<boolean> {
     const labelNames = normalizeLabelNames(options.labels);
@@ -141,6 +143,12 @@ export async function isProprManagedPullRequest(
         if (labelNames.some(name => triggerLabels.includes(name))) return true;
         const modelLabel = modelLabelRegex();
         if (labelNames.some(name => modelLabel.test(name))) return true;
+    }
+    const { repository, prNumber, headBranch } = options;
+    if (headBranch && isEpicBranch(headBranch)) {
+        const { resolveEpicPullRequestPlan } = await import('../services/epicReviewContext.js');
+        const lookupFailed = (error: Error) => { logger.warn({ repository, pullNumber: prNumber, headBranch, error: error.message }, 'Merge conflict detection: epic plan lookup failed; not treating PR as an epic PR'); return null; };
+        if (await resolveEpicPullRequestPlan(repository, { number: prNumber, headBranch }).catch(lookupFailed)) return true;
     }
     try {
         return await (deps.hasTaskForPullRequest ?? defaultHasTaskForPullRequest)(options.repository, options.prNumber);
@@ -282,7 +290,7 @@ export async function maybeQueueConflictResolution(options: MaybeQueueConflictRe
 
     if (first.state !== 'open') return skip(log, context, 'pull_request_closed');
     if (!first.head.repo) return skip(log, context, 'fork_pull_request', { headRef: first.head.ref });
-    if (!await isProprManagedPullRequest({ repository, prNumber, labels: first.labels }, deps)) {
+    if (!await isProprManagedPullRequest({ repository, prNumber, labels: first.labels, headBranch: first.head.ref }, deps)) {
         return skip(log, context, 'not_propr_pull_request', { labels: normalizeLabelNames(first.labels) });
     }
 
