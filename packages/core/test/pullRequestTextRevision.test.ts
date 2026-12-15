@@ -184,3 +184,28 @@ test('revisePullRequestText keeps the PR text when the revised body breaks a gua
         title: 'fix: new', body: 'Closes #5\n\n<!-- marker -->\nNew text',
     });
 });
+
+test('bodyGuardViolation guards Addresses references apart from closing ones', () => {
+    assert.equal(bodyGuardViolation('Addresses #5', 'Text\n\naddressed #5'), null);
+    assert.equal(bodyGuardViolation('Addresses #5\n\nText', 'Text'), 'closing-references');
+    assert.equal(bodyGuardViolation('Addresses #5', 'Closes #5'), 'closing-references');
+    assert.equal(bodyGuardViolation('Text', 'Text\n\nAddresses #8'), 'closing-references');
+});
+
+test('bodyGuardViolation reads issue URLs as owner/repo#n', () => {
+    assert.equal(bodyGuardViolation('Fixes https://github.com/acme/repo/issues/3', 'New\n\nfixes ACME/repo#3'), null);
+    assert.equal(bodyGuardViolation('Text', 'Text\n\nFixes https://github.com/acme/repo/issues/3'), 'closing-references');
+    assert.equal(bodyGuardViolation('Fixes https://github.com/acme/repo/issues/3', 'Fixes https://github.com/acme/repo/issues/4'), 'closing-references');
+});
+
+test('bodyGuardViolation reads a reference without a space after the colon and with emphasis', () => {
+    assert.equal(bodyGuardViolation('Closes:#12', 'New\n\ncloses #12'), null);
+    assert.equal(bodyGuardViolation('Text', 'Text\n\nCloses:#12'), 'closing-references');
+    assert.equal(bodyGuardViolation('Text', 'Text\n\n**Closes** #12'), 'closing-references');
+    assert.equal(bodyGuardViolation('Text', 'Text\n\n**Closes:** #12'), 'closing-references');
+    assert.equal(bodyGuardViolation('**Closes** #12', 'Closes #12'), null);
+});
+
+test('the prompt asks to keep HTML comments and issue references as written', () => {
+    assert.match(buildPullRequestTextPrompt(input), /HTML comments and issue references \(such as "Closes #12" or "Addresses #5"\) exactly as written/);
+});
