@@ -14,6 +14,8 @@ export interface PullRequestBodyTarget {
     repo: string;
     pullNumber: number;
     body: string;
+    /** Rewrites the title too, keeping its live status slot. Left out, the title is untouched. */
+    title?: string;
 }
 
 interface StatusCore {
@@ -38,6 +40,7 @@ export async function writePullRequestBody<T = { data: { body?: string | null } 
     if (update) return await update<T>(octokit, target);
     return await octokit.request<T>('PATCH /repos/{owner}/{repo}/pulls/{pull_number}', {
         owner: target.owner, repo: target.repo, pull_number: target.pullNumber, body: target.body,
+        ...(target.title === undefined ? {} : { title: target.title }),
     });
 }
 

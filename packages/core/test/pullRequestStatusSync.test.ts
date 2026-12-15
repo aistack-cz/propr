@@ -69,7 +69,7 @@ class FakeRedis {
 }
 
 interface FakePull {
-    state: string; merged: boolean; mergeable: boolean | null; body: string;
+    state: string; merged: boolean; mergeable: boolean | null; body: string; title?: string;
     head: { sha: string; ref: string; repo: { full_name: string } | null }; base: { ref: string; sha: string };
     labels?: Array<{ name: string }>;
 }
@@ -83,6 +83,8 @@ class FakeGitHub {
     commitStatus: { state: string; total_count: number; statuses: Array<{ context: string; state: string }> } = { state: 'pending', total_count: 0, statuses: [] };
     calls: Array<{ route: string; params: Record<string, unknown> }> = [];
     patches: string[] = [];
+    /** The parameters of every pull request PATCH, as sent. */
+    patchParams: Array<Record<string, unknown>> = [];
     /** The open pull requests GitHub lists; by default the one pull request while it is open. */
     listed: Array<{ number: number; head: FakePull['head']; base: FakePull['base'] }> | null = null;
     /** Failures the next open pull request listings throw. */
@@ -109,9 +111,11 @@ class FakeGitHub {
             return { data: structuredClone(intoBase.slice((page - 1) * perPage, page * perPage)) };
         }
         if (route === 'PATCH /repos/{owner}/{repo}/pulls/{pull_number}') {
-            this.pull.body = String(params.body);
+            this.patchParams.push(params);
+            if (params.title !== undefined) this.pull.title = String(params.title);
+            if (params.body !== undefined) this.pull.body = String(params.body);
             this.patches.push(this.pull.body);
-            return { data: { body: this.pull.body } };
+            return { data: { body: this.pull.body, title: this.pull.title } };
         }
         if (route === 'DELETE /repos/{owner}/{repo}/issues/{issue_number}/labels/{name}') {
             const before = this.pull.labels ?? [];
@@ -412,6 +416,27 @@ test('other body writers keep the status block and skip unchanged bodies', async
     const patches = github.patches.length;
     await updatePullRequestBody(github as never, { owner: 'integry', repo: 'propr', pullNumber: PR, body: published }, { preserveStatusBlock: true, redis: redis as never });
     assert.equal(github.patches.length, patches, 'unchanged body is not sent');
+});
+
+test('updatePullRequestBody keeps the live status slot when it writes a title', async () => {
+    github.pull.title = '🔨 fix: old';
+    await updatePullRequestBody(github as never, { owner: 'integry', repo: 'propr', pullNumber: PR, body: HUMAN_BODY, title: 'fix: new' }, { preserveStatusBlock: true, redis: redis as never });
+    assert.equal(github.pull.title, '🔨 fix: new');
+    assert.equal(github.patchParams.length, 1);
+});
+
+test('updatePullRequestBody sends only the title when the body is unchanged', async () => {
+    github.pull.title = 'fix: old';
+    await updatePullRequestBody(github as never, { owner: 'integry', repo: 'propr', pullNumber: PR, body: HUMAN_BODY, title: 'fix: new' }, { preserveStatusBlock: true, redis: redis as never });
+    assert.equal(github.patchParams.length, 1);
+    assert.equal(github.patchParams[0].title, 'fix: new');
+    assert.ok(!('body' in github.patchParams[0]));
+});
+
+test('updatePullRequestBody sends nothing when body and title are unchanged', async () => {
+    github.pull.title = '✅ fix: same';
+    await updatePullRequestBody(github as never, { owner: 'integry', repo: 'propr', pullNumber: PR, body: HUMAN_BODY, title: 'fix: same' }, { preserveStatusBlock: true, redis: redis as never });
+    assert.equal(github.patchParams.length, 0);
 });
 
 /** The `edited` webhook GitHub sends for a body change from `from` to the pull request's current body. */

@@ -1,5 +1,5 @@
 import type { Redis } from 'ioredis';
-import { hasStatusSlot, PR_BODY_MAX_LENGTH, readStatusSlot } from '@propr/shared';
+import { hasStatusSlot, PR_BODY_MAX_LENGTH, PR_TITLE_MAX_LENGTH, readStatusSlot, stripStatusSlot } from '@propr/shared';
 import { GitHubRateLimitError, withGitHubCaller } from '../../auth/githubRateLimit.js';
 import { getAuthenticatedOctokit } from '../../auth/githubAuth.js';
 import { loadMonitoredRepos } from '../../config/configManager.js';
@@ -543,21 +543,32 @@ function schedulePullRequestStatusSyncForCommit(repository: string, sha: string)
  */
 export async function updatePullRequestBody<T = { data: { body?: string | null } }>(
     github: { request: <R = unknown>(route: string, parameters: Record<string, unknown>) => Promise<R> },
-    target: { owner: string; repo: string; pullNumber: number; body: string },
+    target: { owner: string; repo: string; pullNumber: number; body: string; title?: string },
     options: { preserveStatusBlock?: boolean; redis?: LockRedis | null } = {},
 ): Promise<T> {
-    const { owner, repo, pullNumber, body } = target;
-    const patch = (nextBody: string) => github.request<T>('PATCH /repos/{owner}/{repo}/pulls/{pull_number}', { owner, repo, pull_number: pullNumber, body: nextBody });
-    if (!(options.preserveStatusBlock ?? runtimeEnabled)) return await patch(body);
+    const { owner, repo, pullNumber, body, title } = target;
+    const patch = (fields: { body?: string; title?: string }) => github.request<T>('PATCH /repos/{owner}/{repo}/pulls/{pull_number}', { owner, repo, pull_number: pullNumber, ...fields });
+    if (!(options.preserveStatusBlock ?? runtimeEnabled)) return await patch(title === undefined ? { body } : { body, title });
     const redis = options.redis !== undefined ? options.redis : (runtimeDeps.redis !== undefined ? runtimeDeps.redis : getUltrafixStateRedis());
     return await withPullRequestBodyLock(`${owner}/${repo}`, pullNumber, redis, async lease => {
-        const current = (await github.request<{ data: { body?: string | null } }>('GET /repos/{owner}/{repo}/pulls/{pull_number}', { owner, repo, pull_number: pullNumber })).data?.body ?? '';
+        const currentPull = (await github.request<{ data: { body?: string | null; title?: string | null } }>('GET /repos/{owner}/{repo}/pulls/{pull_number}', { owner, repo, pull_number: pullNumber })).data;
+        const current = currentPull?.body ?? '';
         const preserved = preservePullRequestStatusBlock(body, current);
         // The writer's text wins over the block; the next status sync fits the block back in if it can.
         const next = preserved.length > PR_BODY_MAX_LENGTH ? stripPullRequestStatusBlock(body) : preserved;
-        if (next === current) return { data: { body: current } } as T;
+        // The title keeps the live status slot, so the slot the status sync wrote is never lost or duplicated.
+        let nextTitle: string | undefined;
+        if (title !== undefined) {
+            const currentTitle = currentPull?.title ?? '';
+            const slot = readStatusSlot(currentTitle);
+            const bare = stripStatusSlot(title);
+            const withSlot = slot ? `${slot} ${bare}` : bare;
+            const written = withSlot.length > PR_TITLE_MAX_LENGTH ? bare : withSlot;
+            if (written !== currentTitle) nextTitle = written;
+        }
+        if (next === current && nextTitle === undefined) return { data: { body: current } } as T;
         await lease.assertHeld();
-        return await patch(next);
+        return await patch({ ...(next === current ? {} : { body: next }), ...(nextTitle === undefined ? {} : { title: nextTitle }) });
     });
 }
 
