@@ -18,12 +18,17 @@ issue run passes through. A new lookup next to `findPlanBaseBranchForIssue`
 (`packages/core/src/services/planBaseBranchLookup.ts`) reports the issue's epic:
 
 - not an epic child: no `plan_issues` row, the plan has landed (`task_drafts.landed_at`), the plan's
-  queue has `use_epic = false`, or (without a queue) the plan records no epic label and no epic PR;
+  queue has `use_epic = false`, the queue was cancelled before an epic label was stored, or (without a
+  queue) the plan records no epic label and no epic PR. When an issue is in several plans, the newest
+  `plan_issues` row counts;
 - epic child with a known branch: `context_config.epicLabel` = `base-<branch>`;
 - epic child with an unknown branch: epic plan (queue `use_epic = true`, or a recorded epic PR) but no stored label.
 
 Dispatcher behaviour:
-- known epic branch: the only base is the epic branch; other `base-*` labels are ignored with a warning;
+- known epic branch: the only base is the epic branch; other `base-*` labels are ignored with a warning.
+  If the issue carries other `base-*` labels and GitHub reports the epic branch missing (404), the epic
+  is treated as gone (an old epic that merged or was abandoned before `landed_at` existed) and the
+  labels win;
 - unknown branch, issue has `base-*` labels: unchanged (labels win; covers a selector that failed to save);
 - unknown branch, no `base-*` label: hold. Post a notice on the issue (`publishRepeatedNotice`, as for an
   unknown agent alias), record the dispatch failure and fail with `UnrecoverableError`;

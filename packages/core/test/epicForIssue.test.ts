@@ -21,14 +21,16 @@ interface PlanOptions {
   context?: unknown;
   rawContext?: string;
   queue?: boolean;
+  queueStatus?: string;
   landedAt?: string;
+  issueNumber?: number;
 }
 
 /** Inserts a plan with one issue and returns the issue number. */
 async function createPlan(options: PlanOptions): Promise<number> {
   counter += 1;
   const draftId = `plan-${counter}`;
-  const issueNumber = 1000 + counter;
+  const issueNumber = options.issueNumber ?? 1000 + counter;
   await db('task_drafts').insert({
     draft_id: draftId, user_id: 'u1', repository: REPO, name: 'Plan', initial_prompt: 'p', status: 'executed',
     context_config: options.rawContext ?? JSON.stringify(options.context ?? {}),
@@ -39,7 +41,7 @@ async function createPlan(options: PlanOptions): Promise<number> {
     const now = new Date().toISOString();
     await db('epic_execution_queues').insert({
       draft_id: draftId, execution_id: `exec-${counter}`, repository: REPO, issues: '[]',
-      use_epic: options.queue, created_at: now, updated_at: now,
+      use_epic: options.queue, created_at: now, updated_at: now, ...(options.queueStatus ? { status: options.queueStatus } : {}),
     });
   }
   return issueNumber;
@@ -97,4 +99,23 @@ test('an empty epic label with no queue has no epic', async () => {
 test('the repository is matched regardless of case', async () => {
   const issue = await createPlan({ context: { epicLabel: 'base-12-epic-big' } });
   assert.deepEqual(await findEpicForIssue('ACME/Shop', issue), { kind: 'epic', branch: '12-epic-big' });
+});
+
+test('an epic queue cancelled before its branch was recorded means no epic', async () => {
+  const issue = await createPlan({ context: {}, queue: true, queueStatus: 'cancelled' });
+  assert.deepEqual(await findEpicForIssue(REPO, issue), { kind: 'none' });
+});
+
+test('a cancelled epic queue with a stored label still gives the epic branch', async () => {
+  const issue = await createPlan({ context: { epicLabel: 'base-12-epic-big' }, queue: true, queueStatus: 'cancelled' });
+  assert.deepEqual(await findEpicForIssue(REPO, issue), { kind: 'epic', branch: '12-epic-big' });
+});
+
+test('an issue in several plans follows the newest plan', async () => {
+  await createPlan({ context: { epicLabel: 'base-1-epic-old' }, landedAt: new Date().toISOString(), issueNumber: 7777 });
+  await createPlan({ context: { epicLabel: 'base-2-epic-new' }, issueNumber: 7777 });
+  assert.deepEqual(await findEpicForIssue(REPO, 7777), { kind: 'epic', branch: '2-epic-new' });
+  await createPlan({ context: {}, issueNumber: 8888 });
+  await createPlan({ context: { epicLabel: 'base-3-epic-newer' }, landedAt: new Date().toISOString(), issueNumber: 8888 });
+  assert.deepEqual(await findEpicForIssue(REPO, 8888), { kind: 'none' });
 });

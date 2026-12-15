@@ -11,7 +11,7 @@ import {
 } from '@propr/core';
 import { resolveCurrentRun, receiptFence, recordAcceptedRun } from './issueRetryRunSelection.js';
 import { issueUpdateFields } from './issueJob/updateBoundary.js';
-import { epicBaseOrHold } from './epicDispatchBase.js';
+import { branchExistsOnGitHub, epicBaseOrHold, type Octokit } from './epicDispatchBase.js';
 import { commitMatrix, firstDeliveryMarkers, handleDispatchFailure, isDuplicatePoll, skipClaimedDelivery } from './issueDispatchFailure.js';
 import { isReasoningLevelLabel, parseReasoningLevelFromLabels } from '@propr/shared';
 
@@ -107,6 +107,8 @@ export interface DispatcherDeps {
     /** The base branch set on the issue's plan (via `plan_issues`), or null; an issue without a `base-` label targets it. */
     planBaseBranch?: (repository: string, issueNumber: number) => Promise<string | null>;
     epicForIssue?: (repository: string, issueNumber: number) => Promise<IssueEpic>;
+    /** Whether a branch exists; asked only when an epic child also carries other base labels. */
+    branchExists?: (octokit: Octokit, repo: { owner: string; repo: string }, branch: string) => Promise<boolean>;
 }
 
 async function resolveDefaultAgentForDispatcher(correlatedLogger: Logger): Promise<{ agentAlias: string; modelToUse: string | undefined }> {
@@ -157,7 +159,7 @@ export async function handleDispatch(job: Job<IssueJobData>, persistMatrix?: Per
         resolveLlmLabel,
         resolveCustomLabel,
         getAllCustomLabels,
-        resolveDefaultAgentForDispatcher, planBaseBranch: findPlanBaseBranchForIssue, epicForIssue: findEpicForIssue,
+        resolveDefaultAgentForDispatcher, planBaseBranch: findPlanBaseBranchForIssue, epicForIssue: findEpicForIssue, branchExists: branchExistsOnGitHub,
         saveDispatchData: (dispatchJob, data) => dispatchJob.updateData(data),
         // Loaded on use, like registerRequest: the worker's Redis connection holds the intake's records.
         settleIssueCommand: async issue => {
@@ -186,7 +188,7 @@ export async function handleDispatch(job: Job<IssueJobData>, persistMatrix?: Per
 }
 
 async function resolveDispatchTargets(
-    context: { currentIssueData: CurrentIssueData; repoValidation: RepoValidationResult; issueNumber: number; repository: string },
+    context: { currentIssueData: CurrentIssueData; repoValidation: RepoValidationResult; issueNumber: number; repository: string; octokit?: Octokit },
     deps: DispatcherDeps,
     correlatedLogger: Logger,
 ) {
@@ -205,7 +207,7 @@ async function resolveDispatchTargets(
         }, 'Multiple reasoning level labels found; using highest-priority label');
     }
 
-    const basesToProcess: BaseToProcess[] = await epicBaseOrHold(deps, { repository: context.repository, issueNumber, baseLabels }, correlatedLogger)
+    const basesToProcess: BaseToProcess[] = await epicBaseOrHold(deps, { repository: context.repository, issueNumber, baseLabels, octokit: context.octokit }, correlatedLogger)
         ?? (baseLabels.length ? baseLabels.map(l => ({ branch: l.substring('base-'.length), label: l }))
             : [{ branch: await resolvePlanBaseBranch({ planBaseBranch: await deps.planBaseBranch?.(context.repository, issueNumber), defaultBranch: repoValidation.repoData?.defaultBranch || 'main' }), label: null }]);
 
@@ -490,7 +492,7 @@ export async function handleDispatchWithDeps(job: Job<IssueJobData>, deps: Dispa
         const routing = issueRef.durableRouteLabels
             ? { data: { labels: issueRef.durableRouteLabels.map(name => ({ name })) } } : currentIssueData;
         const { basesToProcess, agentModelsToProcess, reasoningLevel } = await resolveDispatchTargets(
-            { currentIssueData: routing, repoValidation, issueNumber: issueRef.number, repository: `${issueRef.repoOwner}/${issueRef.repoName}` }, deps, correlatedLogger,
+            { currentIssueData: routing, repoValidation, issueNumber: issueRef.number, repository: `${issueRef.repoOwner}/${issueRef.repoName}`, octokit: issueClient }, deps, correlatedLogger,
         );
 
         // Persist the same boundary before the first child, so a partially retried matrix cannot switch intake policy.

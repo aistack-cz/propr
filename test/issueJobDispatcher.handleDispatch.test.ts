@@ -292,6 +292,34 @@ describe('issueJobDispatcher handleDispatch', () => {
       assert.deepEqual(ignored?.fields.labels, ['base-develop']);
     });
 
+    test('an epic child whose epic branch no longer exists runs on its own base label', async () => {
+      const f = dispatcherFixture();
+      const asked: string[] = [];
+      f.deps.epicForIssue = async () => ({ kind: 'epic', branch: '12-epic-big' });
+      f.deps.branchExists = async (_octokit, _repo, branch) => { asked.push(branch); return false; };
+      assert.equal((await handleDispatchWithDeps(parentJob(), f.deps)).status, 'dispatched');
+      assert.deepEqual(asked, ['12-epic-big']);
+      assert.equal(f.queuedJobs.length, 1);
+      assert.equal(f.queuedJobs[0].jobData.baseBranch, 'develop');
+    });
+
+    test('an epic child whose epic branch exists ignores its other base label', async () => {
+      const f = dispatcherFixture();
+      f.deps.epicForIssue = async () => ({ kind: 'epic', branch: '12-epic-big' });
+      f.deps.branchExists = async () => true;
+      assert.equal((await handleDispatchWithDeps(parentJob(), f.deps)).status, 'dispatched');
+      assert.equal(f.queuedJobs[0].jobData.baseBranch, '12-epic-big');
+    });
+
+    test('an epic child without other base labels does not ask whether the epic branch exists', async () => {
+      const f = dispatcherFixture();
+      f.deps.getAuthenticatedOctokit = (async () => noBase) as never;
+      f.deps.epicForIssue = async () => ({ kind: 'epic', branch: '12-epic-big' });
+      f.deps.branchExists = async () => { throw new Error('not expected'); };
+      assert.equal((await handleDispatchWithDeps(parentJob(), f.deps)).status, 'dispatched');
+      assert.equal(f.queuedJobs[0].jobData.baseBranch, '12-epic-big');
+    });
+
     test('an issue of an epic whose branch is unknown is held, with a notice, until it has a base label', async () => {
       const posted: string[] = [];
       const recorded: Array<[string, string]> = [];
