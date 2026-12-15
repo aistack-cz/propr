@@ -12,8 +12,8 @@ import {
     type EffectiveAutoResolveMergeConflicts,
 } from '../config/mergeConflictSettings.js';
 import { getIssueQueue } from '../queue/taskQueue.js';
-import { isEpicBranch } from '../services/epicPRService.js';
 import { getMergeConflictAttemptsKey, getMergeConflictIdempotencyKey } from '../utils/constants.js';
+import { isPlanEpicPullRequest } from './epicPullRequestOwnership.js';
 import type { MergeConflictJobData } from '../queue/taskQueue.types.js';
 
 export { CONFLICT_PUSH_DEBOUNCE_MS, debounceConflictPush } from './mergeConflictPushDebounce.js';
@@ -129,12 +129,12 @@ async function defaultHasTaskForPullRequest(repository: string, prNumber: number
 
 /**
  * A PR is ProPR-managed when it carries the PR label, a processing label (or the
- * AI primary tag), an `llm-*` model label, is the epic PR of a plan (its head
- * branch is an epic branch a plan holds), or ProPR has a task row for it.
+ * AI primary tag), an `llm-*` model label, is the epic PR of a plan
+ * (`isPlanEpicPullRequest`), or ProPR has a task row for it.
  * Human pull requests have none of these and stay untouched.
  */
 export async function isProprManagedPullRequest(
-    options: { repository: string; prNumber: number; labels: unknown; headBranch?: string | null },
+    options: { repository: string; prNumber: number; labels: unknown; headBranch?: string | null; headRepository?: string | null },
     deps: MergeConflictDetectionDeps = {}
 ): Promise<boolean> {
     const labelNames = normalizeLabelNames(options.labels);
@@ -144,12 +144,8 @@ export async function isProprManagedPullRequest(
         const modelLabel = modelLabelRegex();
         if (labelNames.some(name => modelLabel.test(name))) return true;
     }
-    const { repository, prNumber, headBranch } = options;
-    if (headBranch && isEpicBranch(headBranch)) {
-        const { resolveEpicPullRequestPlan } = await import('../services/epicReviewContext.js');
-        const lookupFailed = (error: Error) => { logger.warn({ repository, pullNumber: prNumber, headBranch, error: error.message }, 'Merge conflict detection: epic plan lookup failed; not treating PR as an epic PR'); return null; };
-        if (await resolveEpicPullRequestPlan(repository, { number: prNumber, headBranch }).catch(lookupFailed)) return true;
-    }
+    const { repository, prNumber: number, headBranch, headRepository } = options;
+    if (headBranch && await isPlanEpicPullRequest(repository, { number, headBranch, headRepository })) return true;
     try {
         return await (deps.hasTaskForPullRequest ?? defaultHasTaskForPullRequest)(options.repository, options.prNumber);
     } catch (error) {
@@ -290,7 +286,7 @@ export async function maybeQueueConflictResolution(options: MaybeQueueConflictRe
 
     if (first.state !== 'open') return skip(log, context, 'pull_request_closed');
     if (!first.head.repo) return skip(log, context, 'fork_pull_request', { headRef: first.head.ref });
-    if (!await isProprManagedPullRequest({ repository, prNumber, labels: first.labels, headBranch: first.head.ref }, deps)) {
+    if (!await isProprManagedPullRequest({ repository, prNumber, labels: first.labels, headBranch: first.head.ref, headRepository: first.head.repo?.full_name }, deps)) {
         return skip(log, context, 'not_propr_pull_request', { labels: normalizeLabelNames(first.labels) });
     }
 
@@ -364,7 +360,7 @@ interface FanoutPage {
                 labels: { nodes: Array<{ name: string }> };
                 headRefName: string;
                 headRefOid: string;
-                headRepository: { id: string } | null;
+                headRepository: { id: string; nameWithOwner: string } | null;
                 baseRefName: string;
                 baseRefOid: string;
             }>;
@@ -379,7 +375,7 @@ const FANOUT_QUERY = `query ConflictSweep($owner: String!, $repo: String!, $base
             nodes {
                 number mergeable
                 labels(first: 100) { nodes { name } }
-                headRefName headRefOid headRepository { id }
+                headRefName headRefOid headRepository { id nameWithOwner }
                 baseRefName baseRefOid
             }
         }
@@ -418,7 +414,7 @@ async function listFanoutPage(octokit: Octokit, options: FanoutOptions, log: Ret
         state: 'open',
         labels: pr.labels.nodes,
         mergeable: pr.mergeable === 'UNKNOWN' ? null : pr.mergeable === 'MERGEABLE',
-        head: { ref: pr.headRefName, sha: pr.headRefOid, repo: {} },
+        head: { ref: pr.headRefName, sha: pr.headRefOid, repo: { full_name: pr.headRepository?.nameWithOwner } },
         base: { ref: pr.baseRefName, sha: pr.baseRefOid },
     }));
 }

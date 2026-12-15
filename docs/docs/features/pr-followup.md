@@ -219,7 +219,8 @@ or `mergeable_state: "dirty"`.
 
 Only ProPR pull requests are touched: those carrying the PR label, a processing
 label or the AI primary tag, an `llm-*` model label, the epic pull request of a
-plan, or that ProPR has a task for. Human pull requests are never modified.
+plan (from a branch in the repository itself, never a fork), or that ProPR has a
+task for. Human pull requests are never modified.
 Draft pull requests, epic pull requests included, are resolved like any other
 ProPR pull request. Each head+base pair is queued once
 (for 30 minutes), and a pull request gets at most 3 automatic attempts in 24
