@@ -5,13 +5,13 @@ import {
     confirmIssueRetryPublication, redisRetryOutcomeEvidence, queueRetryRunEvidence, enqueueIssueRetryRun, recordIssueRetryRunReceipt, guardIssueQueueMode,
     submissionTriggerEvents, settleDispatchedIssueCommand, generateCorrelationId, parentScopeFromIssueBody,
     getAuthenticatedOctokit, withRetry, retryConfigs, validateRepositoryInfo, issueQueue, AgentRegistry,
-    getDefaultModel, resolveLlmLabel, findPlanBaseBranchForIssue, resolvePlanBaseBranch, loadSettings, resolveCustomLabel, getAllCustomLabels, NoDefaultModelConfiguredError,
+    getDefaultModel, resolveLlmLabel, findPlanBaseBranchForIssue, findEpicForIssue, resolvePlanBaseBranch, loadSettings, resolveCustomLabel, getAllCustomLabels, NoDefaultModelConfiguredError,
     type IssueRetryRequest, type RetryPublicationOutcome, type RetryRun, type RetryRunChild, type RetryRunReceipt, type SubmissionRetry,
-    type RunReceiptFence, type TriggerLabelEvent, type IssueCommandSettlement, type RepoValidationResult, type IssueJobData, type JobResult,
+    type RunReceiptFence, type TriggerLabelEvent, type IssueCommandSettlement, type RepoValidationResult, type IssueJobData, type JobResult, type IssueEpic,
 } from '@propr/core';
 import { resolveCurrentRun, receiptFence, recordAcceptedRun } from './issueRetryRunSelection.js';
 import { issueUpdateFields } from './issueJob/updateBoundary.js';
-import { commitMatrix, firstDeliveryMarkers, handleDispatchFailure, isDuplicatePoll, skipClaimedDelivery } from './issueDispatchFailure.js';
+import { commitMatrix, epicBaseToProcess, firstDeliveryMarkers, resolveEpic, handleDispatchFailure, isDuplicatePoll, skipClaimedDelivery } from './issueDispatchFailure.js';
 import { isReasoningLevelLabel, parseReasoningLevelFromLabels } from '@propr/shared';
 
 interface CurrentIssueData {
@@ -105,6 +105,7 @@ export interface DispatcherDeps {
     settleIssueCommand?: (issueRef: IssueJobData) => Promise<IssueCommandSettlement>;
     /** The base branch set on the issue's plan (via `plan_issues`), or null; an issue without a `base-` label targets it. */
     planBaseBranch?: (repository: string, issueNumber: number) => Promise<string | null>;
+    epicForIssue?: (repository: string, issueNumber: number) => Promise<IssueEpic>;
 }
 
 async function resolveDefaultAgentForDispatcher(correlatedLogger: Logger): Promise<{ agentAlias: string; modelToUse: string | undefined }> {
@@ -155,7 +156,7 @@ export async function handleDispatch(job: Job<IssueJobData>, persistMatrix?: Per
         resolveLlmLabel,
         resolveCustomLabel,
         getAllCustomLabels,
-        resolveDefaultAgentForDispatcher, planBaseBranch: findPlanBaseBranchForIssue,
+        resolveDefaultAgentForDispatcher, planBaseBranch: findPlanBaseBranchForIssue, epicForIssue: findEpicForIssue,
         saveDispatchData: (dispatchJob, data) => dispatchJob.updateData(data),
         // Loaded on use, like registerRequest: the worker's Redis connection holds the intake's records.
         settleIssueCommand: async issue => {
@@ -203,10 +204,11 @@ async function resolveDispatchTargets(
         }, 'Multiple reasoning level labels found; using highest-priority label');
     }
 
-    const basesToProcess: BaseToProcess[] = baseLabels.length > 0
-        ? baseLabels.map(l => ({ branch: l.substring('base-'.length), label: l }))
-        // Without a `base-` label (an epic's child), an issue of a plan targets the plan's base branch.
-        : [{ branch: await resolvePlanBaseBranch({ planBaseBranch: await deps.planBaseBranch?.(context.repository, issueNumber), defaultBranch: repoValidation.repoData?.defaultBranch || 'main' }), label: null }];
+    const epic = await resolveEpic(deps, context.repository, issueNumber, baseLabels);
+    const basesToProcess: BaseToProcess[] = epic.kind === 'epic'
+        ? epicBaseToProcess(epic.branch, baseLabels, issueNumber, correlatedLogger)
+        : baseLabels.length ? baseLabels.map(l => ({ branch: l.substring('base-'.length), label: l }))
+            : [{ branch: await resolvePlanBaseBranch({ planBaseBranch: await deps.planBaseBranch?.(context.repository, issueNumber), defaultBranch: repoValidation.repoData?.defaultBranch || 'main' }), label: null }];
 
     // Resolve LLM labels and custom labels to agent + model pairs
     const agentModelsToProcess: AgentModelToProcess[] = [];

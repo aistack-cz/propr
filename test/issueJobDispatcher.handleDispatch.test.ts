@@ -258,6 +258,63 @@ describe('issueJobDispatcher handleDispatch', () => {
     assert.deepEqual(lookups, []);
   });
 
+  describe('epic children', () => {
+    const noBase = { request: mock.fn(async () => ({ data: { labels: [{ name: 'AI' }, { name: 'llm-codex-gpt55' }] } })) };
+
+    test('an epic child without a base label runs on its epic branch, not the plan base', async () => {
+      const f = dispatcherFixture();
+      f.deps.getAuthenticatedOctokit = (async () => noBase) as never;
+      f.deps.epicForIssue = async () => ({ kind: 'epic', branch: '12-epic-big' });
+      f.deps.planBaseBranch = async () => 'release-x';
+      assert.equal((await handleDispatchWithDeps(parentJob(), f.deps)).status, 'dispatched');
+      assert.equal(f.queuedJobs.length, 1);
+      assert.equal(f.queuedJobs[0].jobData.baseBranch, '12-epic-big');
+      assert.equal(f.queuedJobs[0].jobData.baseLabel, 'base-12-epic-big');
+    });
+
+    test('an epic child with another base label still runs once, on its epic branch', async () => {
+      const f = dispatcherFixture();
+      f.deps.epicForIssue = async () => ({ kind: 'epic', branch: '12-epic-big' });
+      assert.equal((await handleDispatchWithDeps(parentJob(), f.deps)).status, 'dispatched');
+      assert.equal(f.queuedJobs.length, 1);
+      assert.equal(f.queuedJobs[0].jobData.baseBranch, '12-epic-big');
+    });
+
+    test('an issue of an epic whose branch is unknown is held, with a notice, until it has a base label', async () => {
+      const posted: string[] = [];
+      const f = dispatcherFixture();
+      f.deps.getAuthenticatedOctokit = (async () => ({
+        request: async (endpoint: string, options: { body?: string }) => {
+          if (endpoint.startsWith('POST ')) posted.push(options.body!);
+          if (endpoint.endsWith('/comments')) return { data: [] };
+          return { data: { labels: [{ name: 'AI' }, { name: 'llm-codex-gpt55' }] } };
+        },
+      })) as never;
+      f.deps.epicForIssue = async () => ({ kind: 'unknown' });
+      const message = "This issue belongs to an epic, but ProPR cannot tell which branch the epic uses, so it was not started. Add the epic's `base-<branch>` label to this issue, then add the trigger label again.";
+      await assert.rejects(handleDispatchWithDeps(parentJob(), f.deps), { name: 'UnrecoverableError' });
+      assert.equal(f.queuedJobs.length, 0);
+      assert.equal(posted.length, 1);
+      assert.equal(posted[0].split('\n')[0], message);
+    });
+
+    test('an unknown epic does not hold an issue that has a base label', async () => {
+      const f = dispatcherFixture();
+      f.deps.epicForIssue = async () => ({ kind: 'unknown' });
+      assert.equal((await handleDispatchWithDeps(parentJob(), f.deps)).status, 'dispatched');
+      assert.equal(f.queuedJobs[0].jobData.baseBranch, 'develop');
+    });
+
+    test('an issue outside any epic keeps the plan base fallback', async () => {
+      const f = dispatcherFixture();
+      f.deps.getAuthenticatedOctokit = (async () => noBase) as never;
+      f.deps.epicForIssue = async () => ({ kind: 'none' });
+      f.deps.planBaseBranch = async () => 'release-x';
+      await handleDispatchWithDeps(parentJob(), f.deps);
+      assert.equal(f.queuedJobs[0].jobData.baseBranch, 'release-x');
+    });
+  });
+
   const pluginCommand = { pluginId: 'example-pack', command: 'example-notes', instruction: 'Write notes', extensions: { servers: [], skills: [] } };
 
   test('settles the plugin command intent the job names before any child carries the command', async () => {
