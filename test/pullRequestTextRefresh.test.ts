@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { refreshPullRequestText } from '../src/jobs/pullRequestTextRefresh.ts';
+
+after(async () => {
+  const { closeConnection } = await import('../packages/core/src/db/connection.ts');
+  await closeConnection();
+});
+
+const STATUS_BLOCK = '<!-- propr:pr-status -->\n**ProPR** 🔨 Follow-up in progress · updated Dec 15 10:00 UTC\n<!-- /propr:pr-status -->';
+const PREVIEW = '<!-- propr-visual-preview -->\npreview';
+
+const logger = { info() {}, warn() {}, error() {}, debug() {} } as never;
+
+function fakeOctokit(pull: { title: string; body: string }, calls: string[] = []) {
+  return {
+    request: async (route: string, params: Record<string, unknown>) => {
+      calls.push(route);
+      if (route === 'GET /repos/{owner}/{repo}/pulls/{pull_number}') return { data: pull };
+      if (route === 'GET /repos/{owner}/{repo}/pulls/{pull_number}/commits') {
+        assert.equal(params.per_page, 100);
+        return { data: [{ commit: { message: 'feat: one\n\nbody' } }, { commit: { message: 'fix: two' } }] };
+      }
+      if (route === 'GET /repos/{owner}/{repo}/pulls/{pull_number}/files') {
+        assert.equal(params.per_page, 100);
+        return { data: [{ filename: 'src/a.ts', additions: 3, deletions: 1 }] };
+      }
+      throw new Error(`unexpected ${route}`);
+    },
+  } as never;
+}
+
+const options = (octokit: never) => ({
+  octokit, repoOwner: 'acme', repoName: 'repo', pullRequestNumber: 7,
+  followUpSummary: 'Added tests', logger,
+});
+
+test('refreshes body and title from the live PR', async () => {
+  const octokit = fakeOctokit({ title: '🔨 feat: old title', body: `${STATUS_BLOCK}\n\nOld text\n\n${PREVIEW}` });
+  let input: any;
+  const writes: any[] = [];
+  const result = await refreshPullRequestText(options(octokit), {
+    revise: async (i) => { input = i; return { title: 'feat: new title', body: 'New text' }; },
+    write: (async (_o: unknown, target: unknown) => { writes.push(target); return {}; }) as never,
+  });
+
+  assert.equal(result, 'updated');
+  assert.equal(input.body, 'Old text');
+  assert.equal(input.title, 'feat: old title');
+  assert.deepEqual(input.commits, ['feat: one', 'fix: two']);
+  assert.deepEqual(input.files, [{ path: 'src/a.ts', additions: 3, deletions: 1 }]);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].title, 'feat: new title');
+  assert.equal(writes[0].pullNumber, 7);
+  assert.ok(writes[0].body.startsWith('New text'));
+  assert.ok(writes[0].body.endsWith(PREVIEW));
+});
+
+test('writes nothing when the model keeps the text', async () => {
+  const octokit = fakeOctokit({ title: 'feat: t', body: `${STATUS_BLOCK}\n\nOld text` });
+  let written = false;
+  const result = await refreshPullRequestText(options(octokit), {
+    revise: async () => null,
+    write: (async () => { written = true; return {}; }) as never,
+  });
+  assert.equal(result, 'unchanged');
+  assert.equal(written, false);
+});
+
+test('writes nothing when the revision equals the current text', async () => {
+  const octokit = fakeOctokit({ title: '🔨 feat: t', body: `${STATUS_BLOCK}\n\nOld text\n\n${PREVIEW}` });
+  let written = false;
+  const result = await refreshPullRequestText(options(octokit), {
+    revise: async () => ({ title: 'feat: t', body: 'Old text\n' }),
+    write: (async () => { written = true; return {}; }) as never,
+  });
+  assert.equal(result, 'unchanged');
+  assert.equal(written, false);
+});
+
+test('never throws', async () => {
+  const octokit = { request: async () => { throw new Error('boom'); } } as never;
+  const result = await refreshPullRequestText(options(octokit), {
+    revise: async () => ({ title: 'x', body: 'y' }),
+    write: (async () => ({})) as never,
+  });
+  assert.equal(result, 'skipped');
+});
