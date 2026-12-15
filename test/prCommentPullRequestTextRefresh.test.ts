@@ -2,15 +2,16 @@ import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
 /**
- * A follow-up that pushes commits revises the pull request text: once, after
- * the completion comment is published and before the review findings are
- * marked processed. Opting out, or a run without a commit, leaves it alone.
+ * A follow-up that pushes commits revises the pull request text: once, last,
+ * after the review findings are processed, the task is completed and its
+ * commit hash saved. Opting out, or a run without a commit, leaves it alone.
  */
 
 const noOp = async () => undefined;
 let nextCommit: { commitHash: string; filesChanged: string[] } | null = null;
 const events: string[] = [];
 const refreshCalls: Array<Record<string, unknown>> = [];
+let refreshFailure: Error | null = null;
 
 await mock.module('@propr/core', {
     namedExports: {
@@ -25,7 +26,7 @@ await mock.module('@propr/core', {
         describeAgentTermination: () => '',
         sanitizeAgentReport: (value: string | null | undefined) => value ?? '',
         getAuthenticatedOctokit: noOp,
-        db: () => ({ where: () => ({ update: async () => 1 }) }),
+        db: () => ({ where: () => ({ update: async () => { events.push('commit-hash-saved'); return 1; } }) }),
         TaskStates: { PROCESSING: 'processing', COMPLETED: 'completed', FAILED: 'failed', CANCELLED: 'cancelled' },
         VISUAL_PREVIEW_SLOT: '<!-- slot -->',
         AI_COMMIT_AUTHOR: { name: 'ProPR AI', email: 'ai@propr.dev' },
@@ -50,6 +51,7 @@ for (const [name, namedExports] of Object.entries({
         refreshPullRequestText: async (options: Record<string, unknown>) => {
             events.push('refresh');
             refreshCalls.push(options);
+            if (refreshFailure) throw refreshFailure;
             return 'updated';
         },
     },
@@ -62,7 +64,8 @@ await mock.module('../src/github/visualPreviewAttachments.js', {
 
 const { handlePostExecution } = await import('../src/jobs/prCommentPostExecution.js');
 
-const logger = { info() {}, warn() {}, error() {}, debug() {} };
+const errorLogs: Array<Record<string, unknown>> = [];
+const logger = { info() {}, warn() {}, error(fields: Record<string, unknown>) { errorLogs.push(fields); }, debug() {} };
 const octokit = {
     async request(route: string, parameters: Record<string, unknown>) {
         if (route.startsWith('PATCH ')) return { data: { id: parameters.comment_id, html_url: 'https://example.test/comment/900', body: parameters.body } };
@@ -89,7 +92,7 @@ async function runFollowUp(options: RunOptions = {}): Promise<void> {
         },
         job: { data: { commandMode: 'default', correlationId: options.correlationId } },
         taskId: 'task-7',
-        stateManager: { async getTaskState() { return null; }, async updateTaskState() { return undefined; } },
+        stateManager: { async getTaskState() { return null; }, async updateTaskState(_id: string, state: string) { events.push(`task-${state}`); return undefined; } },
         context: {
             pullRequestNumber: 7, repoOwner: 'acme', repoName: 'widgets',
             publication: {
@@ -107,10 +110,12 @@ async function runFollowUp(options: RunOptions = {}): Promise<void> {
 beforeEach(() => {
     events.length = 0;
     refreshCalls.length = 0;
+    errorLogs.length = 0;
+    refreshFailure = null;
     nextCommit = { commitHash: 'c'.repeat(40), filesChanged: ['src/widget.ts'] };
 });
 
-test('a follow-up that pushed a commit refreshes the pull request text once, after the completion comment', async () => {
+test('a follow-up that pushed a commit refreshes the pull request text once, after the task is completed', async () => {
     await runFollowUp({ correlationId: 'corr-1', reviewComments: [{ id: 51, actionableFindings: [] }] });
     assert.equal(refreshCalls.length, 1);
     const [call] = refreshCalls;
@@ -122,7 +127,7 @@ test('a follow-up that pushed a commit refreshes the pull request text once, aft
     assert.equal(call.taskId, 'task-7');
     assert.equal(call.correlationId, 'corr-1');
     assert.equal(call.logger, logger);
-    assert.deepEqual(events, ['comment-published', 'refresh', 'review-findings']);
+    assert.deepEqual(events, ['comment-published', 'review-findings', 'task-completed', 'commit-hash-saved', 'refresh']);
 });
 
 test('without an agent summary the commit message describes the follow-up, and the task id correlates it', async () => {
@@ -152,4 +157,13 @@ test('a follow-up without a commit leaves the pull request text alone', async ()
     nextCommit = null;
     await runFollowUp();
     assert.equal(refreshCalls.length, 0);
+});
+
+test('an unexpected refresh failure is logged as an error with its stack and does not fail the follow-up', async () => {
+    refreshFailure = new Error('module failed to load');
+    await runFollowUp();
+    assert.equal(refreshCalls.length, 1);
+    assert.equal(errorLogs.length, 1);
+    assert.equal(errorLogs[0].err, refreshFailure);
+    assert.equal(errorLogs[0].pullRequestNumber, 7);
 });

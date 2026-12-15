@@ -409,7 +409,6 @@ async function publishPostExecution(params: PostExecutionParams, taskUrl: string
         });
         await markExecutionHandoffCommentPublished(state, completionComment.data.html_url);
         correlatedLogger.info({ pullRequestNumber, commitHash: commitResult?.commitHash, commentUrl: completionComment.data.html_url, partial, terminationReason }, partial ? 'Published partial follow-up changes after interrupted execution' : 'Successfully applied follow-up changes');
-        await refreshFollowUpPullRequestText(params, { octokit: state.octokit, commitResult, changesSummary, commitMessage });
 
         if (unprocessedReviewComments.length > 0) {
             await markReviewFindingsProcessed(unprocessedReviewComments, {
@@ -446,6 +445,8 @@ async function publishPostExecution(params: PostExecutionParams, taskUrl: string
         });
 
         await persistCommitHash(taskId, commitResult?.commitHash, correlatedLogger);
+        // Last: the task is completed and its findings processed before the up-to-60 s model call.
+        await refreshFollowUpPullRequestText(params, { octokit: state.octokit, commitResult, changesSummary, commitMessage });
         return { commitHash: commitResult?.commitHash, partial, ...declinesForLoop(declinedFindings, unresolvedDeclines) };
     } finally {
         await cleanupPostExecutionPreviews(preparedVisualPreview, correlatedLogger);

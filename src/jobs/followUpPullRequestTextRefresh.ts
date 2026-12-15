@@ -27,6 +27,7 @@ export async function refreshFollowUpPullRequestText(params: PostExecutionParams
             taskId, correlationId: params.job.data.correlationId ?? taskId, logger: context.correlatedLogger,
         });
     } catch (error) {
-        context.correlatedLogger.warn({ pullRequestNumber, error: (error as Error).message }, 'Could not refresh pull request text');
+        // The refresh logs its own expected failures and never throws: reaching here (say, the module failed to load) is a bug.
+        context.correlatedLogger.error({ pullRequestNumber, err: error }, 'Could not refresh pull request text');
     }
 }
