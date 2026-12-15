@@ -2,6 +2,7 @@ import { after, describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Job } from 'bullmq';
 import type { IssueJobData } from '@propr/core';
+import { logger } from '../packages/core/src/index.ts';
 
 process.env.PROPR_DEMO_MODE = 'true';
 
@@ -275,14 +276,28 @@ describe('issueJobDispatcher handleDispatch', () => {
     test('an epic child with another base label still runs once, on its epic branch', async () => {
       const f = dispatcherFixture();
       f.deps.epicForIssue = async () => ({ kind: 'epic', branch: '12-epic-big' });
-      assert.equal((await handleDispatchWithDeps(parentJob(), f.deps)).status, 'dispatched');
+      const warnings: Array<{ fields: { labels?: string[] }; message: string }> = [];
+      const withCorrelation = mock.method(logger, 'withCorrelation', () => ({
+        debug() {}, info() {}, error() {},
+        warn: (fields: { labels?: string[] }, message: string) => { warnings.push({ fields, message }); },
+      }) as never);
+      try {
+        assert.equal((await handleDispatchWithDeps(parentJob(), f.deps)).status, 'dispatched');
+      } finally {
+        withCorrelation.mock.restore();
+      }
       assert.equal(f.queuedJobs.length, 1);
       assert.equal(f.queuedJobs[0].jobData.baseBranch, '12-epic-big');
+      const ignored = warnings.find(w => w.message.includes('ignoring base labels'));
+      assert.deepEqual(ignored?.fields.labels, ['base-develop']);
     });
 
     test('an issue of an epic whose branch is unknown is held, with a notice, until it has a base label', async () => {
       const posted: string[] = [];
+      const recorded: Array<[string, string]> = [];
       const f = dispatcherFixture();
+      f.deps.findSubmission = (async () => ({ id: 'submission-1', repository: 'integry/propr', retry_event_id: null, dispatch_complete: false })) as never;
+      f.deps.recordDispatchFailure = async (id: string, message: string) => { recorded.push([id, message]); };
       f.deps.getAuthenticatedOctokit = (async () => ({
         request: async (endpoint: string, options: { body?: string }) => {
           if (endpoint.startsWith('POST ')) posted.push(options.body!);
@@ -291,11 +306,12 @@ describe('issueJobDispatcher handleDispatch', () => {
         },
       })) as never;
       f.deps.epicForIssue = async () => ({ kind: 'unknown' });
-      const message = "This issue belongs to an epic, but ProPR cannot tell which branch the epic uses, so it was not started. Add the epic's `base-<branch>` label to this issue, then add the trigger label again.";
+      const message = "This issue belongs to an epic, but ProPR cannot tell which branch the epic uses, so it was not started. Add the epic's `base-<branch>` label to this issue, then remove and add the trigger label again.";
       await assert.rejects(handleDispatchWithDeps(parentJob(), f.deps), { name: 'UnrecoverableError' });
       assert.equal(f.queuedJobs.length, 0);
       assert.equal(posted.length, 1);
       assert.equal(posted[0].split('\n')[0], message);
+      assert.deepEqual(recorded, [['submission-1', message]]);
     });
 
     test('an unknown epic does not hold an issue that has a base label', async () => {
@@ -311,6 +327,7 @@ describe('issueJobDispatcher handleDispatch', () => {
       f.deps.epicForIssue = async () => ({ kind: 'none' });
       f.deps.planBaseBranch = async () => 'release-x';
       await handleDispatchWithDeps(parentJob(), f.deps);
+      assert.equal(f.queuedJobs.length, 1);
       assert.equal(f.queuedJobs[0].jobData.baseBranch, 'release-x');
     });
   });

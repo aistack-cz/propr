@@ -93,3 +93,8 @@ test('an empty epic label with no queue has no epic', async () => {
   const issue = await createPlan({ context: { epicLabel: 'base-' } });
   assert.deepEqual(await findEpicForIssue(REPO, issue), { kind: 'none' });
 });
+
+test('the repository is matched regardless of case', async () => {
+  const issue = await createPlan({ context: { epicLabel: 'base-12-epic-big' } });
+  assert.deepEqual(await findEpicForIssue('ACME/Shop', issue), { kind: 'epic', branch: '12-epic-big' });
+});
