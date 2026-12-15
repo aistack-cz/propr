@@ -535,6 +535,28 @@ function schedulePullRequestStatusSyncForCommit(repository: string, sha: string)
 
 // --- Other body writers ---
 
+export interface PullRequestBodyUpdate {
+    owner: string;
+    repo: string;
+    pullNumber: number;
+    body: string;
+    title?: string;
+    /**
+     * The editable text (title without status slot, body without status block)
+     * the writer based its change on. When the live text differs, nothing is
+     * written and PullRequestTextChangedError is thrown.
+     */
+    expected?: { title: string; body: string };
+}
+
+/** The pull request's text changed since the writer read it; nothing was written. */
+export class PullRequestTextChangedError extends Error {
+    constructor() {
+        super('Pull request text changed since it was read');
+        this.name = 'PullRequestTextChangedError';
+    }
+}
+
 /**
  * The one way other ProPR code rewrites a pull request body: re-reads the
  * current body under the body lock and carries the status block over, so the
@@ -543,15 +565,27 @@ function schedulePullRequestStatusSyncForCommit(repository: string, sha: string)
  */
 export async function updatePullRequestBody<T = { data: { body?: string | null } }>(
     github: { request: <R = unknown>(route: string, parameters: Record<string, unknown>) => Promise<R> },
-    target: { owner: string; repo: string; pullNumber: number; body: string; title?: string },
+    target: PullRequestBodyUpdate,
     options: { preserveStatusBlock?: boolean; redis?: LockRedis | null } = {},
 ): Promise<T> {
-    const { owner, repo, pullNumber, body, title } = target;
+    const { owner, repo, pullNumber, body, title, expected } = target;
     const patch = (fields: { body?: string; title?: string }) => github.request<T>('PATCH /repos/{owner}/{repo}/pulls/{pull_number}', { owner, repo, pull_number: pullNumber, ...fields });
-    if (!(options.preserveStatusBlock ?? runtimeEnabled)) return await patch(title === undefined ? { body } : { body, title });
+    const readPull = async () => (await github.request<{ data: { body?: string | null; title?: string | null } }>('GET /repos/{owner}/{repo}/pulls/{pull_number}', { owner, repo, pull_number: pullNumber })).data;
+    const assertExpected = (currentPull: { body?: string | null; title?: string | null } | undefined) => {
+        if (!expected) return;
+        if (stripStatusSlot(currentPull?.title ?? '') !== expected.title || stripPullRequestStatusBlock(currentPull?.body ?? '') !== expected.body) {
+            throw new PullRequestTextChangedError();
+        }
+    };
+    if (!(options.preserveStatusBlock ?? runtimeEnabled)) {
+        if (expected) assertExpected(await readPull());
+        return await patch(title === undefined ? { body } : { body, title });
+    }
     const redis = options.redis !== undefined ? options.redis : (runtimeDeps.redis !== undefined ? runtimeDeps.redis : getUltrafixStateRedis());
     return await withPullRequestBodyLock(`${owner}/${repo}`, pullNumber, redis, async lease => {
-        const currentPull = (await github.request<{ data: { body?: string | null; title?: string | null } }>('GET /repos/{owner}/{repo}/pulls/{pull_number}', { owner, repo, pull_number: pullNumber })).data;
+        const currentPull = await readPull();
+        // Checked under the lock, so an edit made after the caller's read is never overwritten.
+        assertExpected(currentPull);
         const current = currentPull?.body ?? '';
         const preserved = preservePullRequestStatusBlock(body, current);
         // The writer's text wins over the block; the next status sync fits the block back in if it can.

@@ -87,8 +87,7 @@ export async function refreshPullRequestText(
     const write = deps.write ?? writePullRequestBody;
     try {
         const params = { owner, repo, pull_number: pullRequestNumber };
-        const readPull = async () => (await octokit.request<{ data: PullData }>('GET /repos/{owner}/{repo}/pulls/{pull_number}', params)).data;
-        const pull = await readPull();
+        const pull = (await octokit.request<{ data: PullData }>('GET /repos/{owner}/{repo}/pulls/{pull_number}', params)).data;
         // An epic's body is regenerated wholesale from its plan; revising it would be overwritten.
         if (isEpicPullRequestTitle(pull.title)) return 'skipped';
         const files = await octokit.request<{ data: Array<{ filename: string; additions?: number; deletions?: number }> }>(
@@ -126,20 +125,20 @@ export async function refreshPullRequestText(
         const titleChanged = revisedTitle !== title.trim();
         if (revisedBody === body && !titleChanged) return 'unchanged';
 
-        // A person may have edited the PR during the model call: their text wins.
-        const read = editableText(pull);
-        const now = editableText(await readPull());
-        if (now.title !== read.title || now.body !== read.body) {
+        try {
+            await write(octokit, {
+                owner, repo, pullNumber: pullRequestNumber,
+                body: appendVisualPreviewSection(revisedBody, previewSection),
+                // Left out, the writer keeps the live title, including a rename it did not see.
+                ...(titleChanged ? { title: revisedTitle } : {}),
+                // A person may have edited the PR since it was read: the writer checks under the body lock, and their text wins.
+                expected: editableText(pull),
+            });
+        } catch (error) {
+            if ((error as Error).name !== 'PullRequestTextChangedError') throw error;
             logger.info({ owner, repo, prNumber: pullRequestNumber }, 'Pull request text changed during the refresh; it stays');
             return 'unchanged';
         }
-
-        await write(octokit, {
-            owner, repo, pullNumber: pullRequestNumber,
-            body: appendVisualPreviewSection(revisedBody, previewSection),
-            // Left out, the writer keeps the live title, including a rename it did not see.
-            ...(titleChanged ? { title: revisedTitle } : {}),
-        });
         logger.info({ owner, repo, prNumber: pullRequestNumber }, 'Refreshed pull request text after follow-up');
         return 'updated';
     } catch (error) {

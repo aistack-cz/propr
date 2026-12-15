@@ -4,7 +4,7 @@
  * (like `generateCommitSubject`). The model edits the current text rather than
  * rewriting it, so template structure and human edits survive. Code vets the
  * reply: the title keeps its format, the body fits GitHub's limit, passes
- * secret redaction and keeps the text other code reads from it. Never throws: any failure returns null and the PR text
+ * has nothing secret redaction would change and keeps the text other code reads from it. Never throws: any failure returns null and the PR text
  * stays as it is.
  */
 import { PR_TITLE_MAX_LENGTH } from '@propr/shared';
@@ -63,8 +63,8 @@ const ANY_ISSUE_REFERENCE = /https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:is
 const ISSUE_URL = /^https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)$/i;
 /** Markers ProPR and other tools keep in the body, such as the continuation and preview slots. */
 const HTML_COMMENT = /<!--[\s\S]*?-->/g;
-/** `@login`, not the `@` of an e-mail address. */
-const MENTION = /(?<![\w@/.`])@([a-z\d](?:[a-z\d-]{0,38}))/gi;
+/** `@login` or `@org/team`, not the `@` of an e-mail address. A team counts apart from its organization. */
+const MENTION = /(?<![\w@/.`])@([a-z\d](?:[a-z\d-]{0,38})(?:\/[a-z\d][\w-]*)?)/gi;
 
 /** References as `#n` or `owner/repo#n`, lowercased, so an issue URL equals its short form. */
 function issueReferences(body: string, pattern: RegExp): Set<string> {
@@ -111,6 +111,8 @@ export function bodyGuardViolation(current: string, revised: string): BodyGuardV
         if (index < 0) return 'html-comments';
         rest = rest.slice(0, index) + rest.slice(index + comment.length);
     }
+    // A new comment could be a marker another reader acts on, such as a continuation or status slot.
+    if (rest.includes('<!--')) return 'html-comments';
     const known = mentions(current);
     if ([...mentions(revised)].some(login => !known.has(login))) return 'mentions';
     return null;
@@ -206,7 +208,12 @@ export async function revisePullRequestText(input: PullRequestTextInput, context
             return null;
         }
         if (parsed.kind === 'unchanged') return null;
-        const body = redactSecrets(parsed.body);
+        // Redacting would also rewrite what a person wrote; a body redaction would change stays as it is.
+        const body = parsed.body;
+        if (redactSecrets(body) !== body) {
+            log.warn({ taskId: context.taskId, prNumber: context.prNumber }, 'Revised pull request body has text redaction would change; the PR text stays');
+            return null;
+        }
         if (body.length > input.maxBodyLength) {
             log.warn({ taskId: context.taskId, prNumber: context.prNumber, length: body.length }, 'Revised pull request body is too long; the PR text stays');
             return null;

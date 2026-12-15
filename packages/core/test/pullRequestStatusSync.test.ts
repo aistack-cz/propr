@@ -14,7 +14,7 @@ const { closeConnection } = await import('../src/db/connection.js');
 const { PR_STATUS_BLOCK_START, extractPullRequestStatusBlock, stripPullRequestStatusBlock } = await import('../src/services/pullRequestStatus/pullRequestStatusBlock.js');
 const {
     disablePullRequestStatusSync, enablePullRequestStatusSync, initialPullRequestStatusBlock,
-    PullRequestChangedDuringStatusSyncError, resolvePullRequestsForCommitStatus, setPullRequestStatusMergeabilityRefreshDelaysForTests, syncPullRequestStatus, updatePullRequestBody,
+    PullRequestChangedDuringStatusSyncError, PullRequestTextChangedError, resolvePullRequestsForCommitStatus, setPullRequestStatusMergeabilityRefreshDelaysForTests, syncPullRequestStatus, updatePullRequestBody,
 } = await import('../src/services/pullRequestStatus/pullRequestStatusSync.js');
 const { MAX_STATUS_BACKFILL_REPOSITORIES, schedulePullRequestStatusBackfill, schedulePullRequestStatusForBasePush } = await import('../src/services/pullRequestStatus/pullRequestStatusReconcile.js');
 const { loadPullRequestStatus, loadPullRequestStatusChecks, loadPullRequestStatusFacts } = await import('../src/services/pullRequestStatus/pullRequestStatusFacts.js');
@@ -437,6 +437,28 @@ test('updatePullRequestBody sends nothing when body and title are unchanged', as
     github.pull.title = '✅ fix: same';
     await updatePullRequestBody(github as never, { owner: 'integry', repo: 'propr', pullNumber: PR, body: HUMAN_BODY, title: 'fix: same' }, { preserveStatusBlock: true, redis: redis as never });
     assert.equal(github.patchParams.length, 0);
+});
+
+test('updatePullRequestBody writes nothing when the editable text differs from what the writer expected', async () => {
+    github.pull.title = '🔨 fix: renamed by a person';
+    await assert.rejects(
+        updatePullRequestBody(github as never, { owner: 'integry', repo: 'propr', pullNumber: PR, body: 'New', title: 'fix: new', expected: { title: 'fix: old', body: HUMAN_BODY } }, { preserveStatusBlock: true, redis: redis as never }),
+        PullRequestTextChangedError,
+    );
+    await assert.rejects(
+        updatePullRequestBody(github as never, { owner: 'integry', repo: 'propr', pullNumber: PR, body: 'New', expected: { title: 'fix: renamed by a person', body: `${HUMAN_BODY} edited` } }, { preserveStatusBlock: false, redis: redis as never }),
+        PullRequestTextChangedError,
+    );
+    assert.equal(github.patchParams.length, 0);
+});
+
+test('updatePullRequestBody writes when only the status slot or block changed since the writer read', async () => {
+    await addTask('issue', 'completed');
+    await sync();
+    github.pull.title = '✅ fix: old';
+    await updatePullRequestBody(github as never, { owner: 'integry', repo: 'propr', pullNumber: PR, body: 'New', title: 'fix: new', expected: { title: 'fix: old', body: HUMAN_BODY } }, { preserveStatusBlock: true, redis: redis as never });
+    assert.equal(github.pull.title, '✅ fix: new');
+    assert.equal(stripPullRequestStatusBlock(github.pull.body), 'New');
 });
 
 /** The `edited` webhook GitHub sends for a body change from `from` to the pull request's current body. */

@@ -15,13 +15,11 @@ const logger = { info() {}, warn() {}, error() {}, debug() {} } as never;
 
 type Pull = { title: string; body: string; commits?: number };
 
-/** `reread` is what a second read of the PR returns (a person edited it meanwhile). */
-function fakeOctokit(pull: Pull, calls: string[] = [], reread?: Pull) {
-  let reads = 0;
+function fakeOctokit(pull: Pull, calls: string[] = []) {
   return {
     request: async (route: string, params: Record<string, unknown>) => {
       calls.push(`${route}#${params.page ?? ''}`);
-      if (route === 'GET /repos/{owner}/{repo}/pulls/{pull_number}') { reads += 1; return { data: reads > 1 && reread ? reread : pull }; }
+      if (route === 'GET /repos/{owner}/{repo}/pulls/{pull_number}') return { data: pull };
       if (route === 'GET /repos/{owner}/{repo}/pulls/{pull_number}/commits') {
         assert.equal(params.per_page, 100);
         if (params.page === 2) return { data: Array.from({ length: 30 }, (_, i) => ({ commit: { message: `c${100 + i}\n\nbody` } })) };
@@ -134,32 +132,24 @@ test('sends no title when the revision keeps it', async () => {
   assert.equal('title' in writes[0], false);
 });
 
-for (const [name, reread] of [
-  ['body', { title: '🔨 feat: t', body: `${STATUS_BLOCK}\n\nOld text edited by a person` }],
-  ['title', { title: '🔨 feat: a person renamed it', body: `${STATUS_BLOCK}\n\nOld text` }],
-] as const) {
-  test(`writes nothing when a person edited the ${name} during the model call`, async () => {
-    const octokit = fakeOctokit({ title: '🔨 feat: t', body: `${STATUS_BLOCK}\n\nOld text` }, [], reread);
-    let written = false;
-    const result = await refreshPullRequestText(options(octokit), {
-      revise: async () => ({ title: 'feat: new', body: 'New text' }),
-      write: (async () => { written = true; return {}; }) as never,
-    });
-    assert.equal(result, 'unchanged');
-    assert.equal(written, false);
-  });
-}
-
-test('a status change during the model call does not stop the write', async () => {
-  const octokit = fakeOctokit({ title: '🔨 feat: t', body: `${STATUS_BLOCK}\n\nOld text` }, [],
-    { title: '✅ feat: t', body: `${STATUS_BLOCK.replace('🔨 Follow-up in progress', '✅ Ready')}\n\nOld text` });
+test('the writer gets the text the revision is based on, so a later edit is never overwritten', async () => {
+  const octokit = fakeOctokit({ title: '🔨 feat: t', body: `${STATUS_BLOCK}\n\nOld text\n\n${PREVIEW}` });
   const writes: any[] = [];
-  const result = await refreshPullRequestText(options(octokit), {
-    revise: async () => ({ title: 'feat: t', body: 'New text' }),
+  await refreshPullRequestText(options(octokit), {
+    revise: async () => ({ title: 'feat: new', body: 'New text' }),
     write: (async (_o: unknown, target: unknown) => { writes.push(target); return {}; }) as never,
   });
-  assert.equal(result, 'updated');
-  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].expected, { title: 'feat: t', body: `Old text\n\n${PREVIEW}` });
+});
+
+test('writes nothing when a person edited the PR before the writer took the lock', async () => {
+  const octokit = fakeOctokit({ title: '🔨 feat: t', body: `${STATUS_BLOCK}\n\nOld text` });
+  const changed = Object.assign(new Error('changed'), { name: 'PullRequestTextChangedError' });
+  const result = await refreshPullRequestText(options(octokit), {
+    revise: async () => ({ title: 'feat: new', body: 'New text' }),
+    write: (async () => { throw changed; }) as never,
+  });
+  assert.equal(result, 'unchanged');
 });
 
 test('leaves epic pull requests alone', async () => {

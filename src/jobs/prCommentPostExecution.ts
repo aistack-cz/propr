@@ -49,7 +49,7 @@ import { savePublicationCheckpoint } from './prContinuation.js';
 import { followUpWorkHistoryMetadata } from './prCommentPostExecutionHistory.js';
 import { autoAssignFollowUpPullRequest } from './prCommentAutoAssignment.js';
 import { followUpReviewDigestSection } from './reviewDigestLazy.js';
-import { refreshFollowUpPullRequestText } from './followUpPullRequestTextRefresh.js';
+import { refreshFollowUpPullRequestText, type SavedRefreshSetting } from './followUpPullRequestTextRefresh.js';
 import type { LinkedIssueReference } from '../github/prAutoAssignment.js';
 
 export interface PostExecutionState {
@@ -80,7 +80,7 @@ export interface PostExecutionContext {
 }
 
 /** Serializable inputs needed to finish the originating task after its worktree is gone. */
-export interface PublicationCompletion {
+export interface PublicationCompletion extends SavedRefreshSetting {
     taskId: string;
     instructionCommentIds: number[];
     jobData: CommentJobData;
@@ -391,7 +391,7 @@ async function publishPostExecution(params: PostExecutionParams, taskUrl: string
             taskId, instructionCommentIds: state.unprocessedComments.map(comment => comment.id),
             jobData: job.data, claudeResult: state.claudeResult, authorsText: state.authorsText,
             unprocessedComments: state.unprocessedComments, startingWorkComment: state.startingWorkComment,
-            unprocessedReviewComments, llm, taskUrl, linkedIssue: params.linkedIssue,
+            unprocessedReviewComments, llm, taskUrl, linkedIssue: params.linkedIssue, refreshPullRequestText: params.refreshPullRequestText !== false,
         });
         await verifyPublishedIntegration(state, context, commitResult);
         requirePartialExecutionChanges(partial, commitResult, terminationReason);

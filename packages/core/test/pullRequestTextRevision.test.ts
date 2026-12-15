@@ -118,12 +118,12 @@ test('revisePullRequestText keeps the old title when the proposal breaks its for
     assert.deepEqual(result, { title: input.title, body: 'New body' });
 });
 
-test('revisePullRequestText redacts secrets in the body', async () => {
+test('revisePullRequestText keeps the PR text when redaction would change the body', async () => {
     const token = `ghp_${'a1B2c3D4e5'.repeat(4)}`;
-    const result = await revisePullRequestText(input, context, deps(tagged('fix: new', `Uses ${token} now.`)).deps);
-    assert.ok(result);
-    assert.ok(!result.body.includes(token));
-    assert.match(result.body, /REDACTED/);
+    assert.equal(await revisePullRequestText(input, context, deps(tagged('fix: new', `Uses ${token} now.`)).deps), null);
+    // Text a person wrote is never rewritten to a redaction marker either.
+    const quoted = { ...input, body: `Sample: ${token}` };
+    assert.equal(await revisePullRequestText(quoted, context, deps(tagged('fix: new', `Sample: ${token}\n\nMore.`)).deps), null);
 });
 
 test('revisePullRequestText keeps the current title when the proposed one holds a secret', async () => {
@@ -169,10 +169,23 @@ test('bodyGuardViolation requires every HTML comment to stay', () => {
     assert.equal(bodyGuardViolation(old, 'New\n<!-- propr-continuation:{"pr":4} -->\n<!-- propr-visual-preview-slot -->'), 'html-comments');
 });
 
+test('bodyGuardViolation rejects a new HTML comment', () => {
+    const old = 'Text\n\n<!-- propr-visual-preview-slot -->';
+    assert.equal(bodyGuardViolation(old, `${old}\n<!-- propr-continuation:12:abc -->`), 'html-comments');
+    assert.equal(bodyGuardViolation('Text', 'Text <!-- propr:pr-status --> status'), 'html-comments');
+    assert.equal(bodyGuardViolation(old, `${old}\n<!-- unclosed`), 'html-comments');
+});
+
 test('bodyGuardViolation rejects a new @mention', () => {
     assert.equal(bodyGuardViolation('Thanks @alice', 'Thanks @Alice and the team'), null);
     assert.equal(bodyGuardViolation('Thanks @alice', 'Thanks @alice and @bob'), 'mentions');
     assert.equal(bodyGuardViolation('Text', 'Mail me at dev@example.com'), null);
+});
+
+test('bodyGuardViolation counts a team mention apart from its organization and other teams', () => {
+    assert.equal(bodyGuardViolation('Ask @acme/reviewers', 'Ask @Acme/Reviewers again'), null);
+    assert.equal(bodyGuardViolation('Ask @acme/reviewers', 'Ask @acme/reviewers and @acme/security'), 'mentions');
+    assert.equal(bodyGuardViolation('Thanks @acme', 'Thanks @acme and @acme/security'), 'mentions');
 });
 
 test('revisePullRequestText keeps the PR text when the revised body breaks a guard', async () => {

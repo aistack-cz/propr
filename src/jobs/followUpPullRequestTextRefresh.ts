@@ -1,5 +1,11 @@
 import type { PostExecutionParams, ReadyPostExecutionState } from './prCommentPostExecution.js';
 
+/** Saved with a pending publication, so its recovery keeps the workflow's choice. */
+export interface SavedRefreshSetting {
+    /** `pull_request.refresh_description` at execution; older checkpoints lack it and do not refresh. */
+    refreshPullRequestText?: boolean;
+}
+
 interface FollowUpOutcome {
     octokit: ReadyPostExecutionState['octokit'];
     commitResult: { commitHash?: string } | null | undefined;
@@ -14,7 +20,11 @@ interface FollowUpOutcome {
  * only logs, so it never fails a published follow-up.
  */
 export async function refreshFollowUpPullRequestText(params: PostExecutionParams, outcome: FollowUpOutcome): Promise<void> {
-    if (!outcome.commitResult || params.refreshPullRequestText === false) return;
+    // A recovered publication runs without the workflow: it uses the setting saved with the completion.
+    const enabled = params.recoveredCompletion
+        ? params.recoveredCompletion.refreshPullRequestText === true
+        : params.refreshPullRequestText !== false;
+    if (!outcome.commitResult || !enabled) return;
     const { context, taskId } = params;
     const continuation = context.publication.continuation;
     const pullRequestNumber = continuation ? continuation.continuation_pr : context.pullRequestNumber;

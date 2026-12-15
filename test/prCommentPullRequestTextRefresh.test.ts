@@ -79,7 +79,10 @@ interface RunOptions {
     correlationId?: string;
     continuation?: { continuation_pr: number | null; base_branch: string; branch_name: string };
     reviewComments?: unknown[];
+    recoveredCompletion?: Record<string, unknown>;
 }
+
+const pushedCompletions: Array<Record<string, unknown>> = [];
 
 async function runFollowUp(options: RunOptions = {}): Promise<void> {
     await handlePostExecution({
@@ -97,13 +100,17 @@ async function runFollowUp(options: RunOptions = {}): Promise<void> {
             pullRequestNumber: 7, repoOwner: 'acme', repoName: 'widgets',
             publication: {
                 status: '', baseRef: 'main', continuation: options.continuation,
-                push: async () => ({ commitHash: nextCommit?.commitHash }),
+                push: async (_path: string, completion: Record<string, unknown>) => {
+                    pushedCompletions.push(completion);
+                    return { commitHash: nextCommit?.commitHash };
+                },
             },
             correlatedLogger: logger,
         },
         unprocessedReviewComments: options.reviewComments ?? [], llm: null, redisClient: {},
         prProcessingLockKey: 'lock', prProcessingLockToken: 'token',
         ...(options.refreshPullRequestText !== undefined && { refreshPullRequestText: options.refreshPullRequestText }),
+        ...(options.recoveredCompletion && { recoveredCompletion: options.recoveredCompletion }),
     } as never, 'https://propr.test/tasks/task-7');
 }
 
@@ -112,6 +119,7 @@ beforeEach(() => {
     refreshCalls.length = 0;
     errorLogs.length = 0;
     refreshFailure = null;
+    pushedCompletions.length = 0;
     nextCommit = { commitHash: 'c'.repeat(40), filesChanged: ['src/widget.ts'] };
 });
 
@@ -152,6 +160,25 @@ test('refreshPullRequestText: false leaves the pull request text alone', async (
     await runFollowUp({ refreshPullRequestText: false });
     assert.equal(refreshCalls.length, 0);
 });
+
+test('the pending completion saves the workflow setting so a recovered publication can honour it', async () => {
+    await runFollowUp({ refreshPullRequestText: false });
+    assert.equal(pushedCompletions.at(-1)?.refreshPullRequestText, false);
+    await runFollowUp();
+    assert.equal(pushedCompletions.at(-1)?.refreshPullRequestText, true);
+});
+
+for (const [saved, expected] of [[true, 1], [false, 0], [undefined, 0]] as const) {
+    test(`a recovered publication saved with refreshPullRequestText ${saved} refreshes ${expected} time(s)`, async () => {
+        await runFollowUp({
+            recoveredCompletion: {
+                commitResult: nextCommit, changesSummary: 'Fixed the widget', commitMessage: 'fix: the commit message',
+                ...(saved !== undefined && { refreshPullRequestText: saved }),
+            },
+        });
+        assert.equal(refreshCalls.length, expected);
+    });
+}
 
 test('a follow-up without a commit leaves the pull request text alone', async () => {
     nextCommit = null;

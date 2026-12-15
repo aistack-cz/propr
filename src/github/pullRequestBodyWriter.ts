@@ -16,6 +16,12 @@ export interface PullRequestBodyTarget {
     body: string;
     /** Rewrites the title too, keeping its live status slot. Left out, the title is untouched. */
     title?: string;
+    /**
+     * The editable text (title without status slot, body without status block) the
+     * change is based on. If the live text differs, nothing is written and an error
+     * named PullRequestTextChangedError is thrown.
+     */
+    expected?: { title: string; body: string };
 }
 
 interface StatusCore {
