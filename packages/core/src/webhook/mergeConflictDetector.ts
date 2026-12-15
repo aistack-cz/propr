@@ -8,6 +8,7 @@ import { isRescueRef } from '../git/rescueRefs.js';
 import { isBranchUpdatePush, PUSH_BRANCH_REF_PREFIX } from './webhookEventGates.js';
 import {
     debounceConflictPush,
+    epicCandidateOf,
     evaluateOpenPullRequests,
     isProprManagedPullRequest,
     maybeQueueConflictResolution,
@@ -60,7 +61,7 @@ export async function handleMergeCommand(
     }
 
     // Defense in depth: never enqueue merge work for a PR that was not opted into ProPR.
-    if (!await isProprManagedPullRequest({ repository, prNumber, labels: pr.labels, headBranch: pr.head.ref, headRepository: pr.head.repo?.full_name })) {
+    if (!await isProprManagedPullRequest({ repository, prNumber, labels: pr.labels, epic: epicCandidateOf(pr) })) {
         log.info({ repository, pullNumber: prNumber, trigger: 'comment', reason: 'not_propr_pull_request', labels: normalizeLabelNames(pr.labels) }, '/merge command: PR is not ProPR-managed, skipping');
         return { outcome: 'skipped', reason: 'not_propr_pull_request', prNumber, repository };
     }

@@ -413,6 +413,8 @@ export interface EpicPullRequestPlan {
     contextConfig: Record<string, unknown>;
     /** The plan's epic execution, when it ran with a queue. */
     executionId: string | null;
+    /** The status of that execution's queue (`active` while children are still being worked and merged). */
+    executionStatus: 'active' | 'completed' | 'cancelled' | null;
 }
 
 /**
@@ -435,5 +437,6 @@ export async function resolveEpicPullRequestPlan(
         userId: typeof owner?.user_id === 'string' && owner.user_id ? owner.user_id : null,
         contextConfig: contextConfigOf(draft),
         executionId: queue?.executionId ?? null,
+        executionStatus: queue?.status ?? null,
     };
 }

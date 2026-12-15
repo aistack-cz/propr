@@ -129,14 +129,16 @@ await mock.module('../packages/core/src/queue/taskQueue.js', {
 });
 
 // Epic plan lookup, keyed by `${repository}#${headBranch}`: true when a plan holds the branch, an object with the
-// plan's recorded epic PR number, or an Error when the lookup fails.
-const epicPlans = new Map<string, boolean | { epicPrNumber: number } | Error>();
+// plan's recorded epic PR number, base branch or execution status, or an Error when the lookup fails.
+type EpicPlanFixture = { epicPrNumber?: number; baseBranch?: string; executionStatus?: 'active' | 'completed' | 'cancelled' };
+const epicPlans = new Map<string, boolean | EpicPlanFixture | Error>();
 const mockResolveEpicPullRequestPlan = mock.fn(async (repository: string, pr: { number: number; headBranch: string }) => {
     const value = epicPlans.get(`${repository}#${pr.headBranch}`);
     if (value instanceof Error) throw value;
     if (!value) return null;
-    const contextConfig = typeof value === 'object' ? { epicPrNumber: value.epicPrNumber } : {};
-    return { draftId: 'd1', name: 'plan', userId: null, contextConfig, executionId: null };
+    const fixture: EpicPlanFixture = typeof value === 'object' ? value : {};
+    const contextConfig = { epicPrNumber: fixture.epicPrNumber, baseBranch: fixture.baseBranch };
+    return { draftId: 'd1', name: 'plan', userId: null, contextConfig, executionId: null, executionStatus: fixture.executionStatus ?? null };
 });
 await mock.module('../packages/core/src/services/epicReviewContext.js', {
     namedExports: { resolveEpicPullRequestPlan: mockResolveEpicPullRequestPlan }
@@ -221,6 +223,7 @@ interface PullRequestState {
     baseSha?: string;
     labels?: Array<{ name: string }>;
     headRepo?: { full_name: string } | null;
+    baseRef?: string;
 }
 
 function pullRequest(options: PullRequestState = {}) {
@@ -231,7 +234,7 @@ function pullRequest(options: PullRequestState = {}) {
         mergeable_state: options.mergeableState ?? (options.mergeable === null ? 'unknown' : 'dirty'),
         draft: options.draft ?? false,
         head: { ref: options.headRef ?? 'feature-branch', sha: options.headSha ?? 'head-sha-123', repo: options.headRepo === undefined ? { full_name: 'test-owner/test-repo' } : options.headRepo },
-        base: { ref: 'main', sha: options.baseSha ?? 'base-sha-456' },
+        base: { ref: options.baseRef ?? 'main', sha: options.baseSha ?? 'base-sha-456', repo: { default_branch: 'main' } },
         labels: options.labels ?? [{ name: 'AI' }],
     };
 }
@@ -248,6 +251,7 @@ function routeGitHub(reads: Record<number, PullRequestState[]>, list: number[] =
                 number, isDraft: pr.draft, mergeable: pr.mergeable === null ? 'UNKNOWN' : pr.mergeable ? 'MERGEABLE' : 'CONFLICTING',
                 labels: { nodes: pr.labels }, headRefName: pr.head.ref, headRefOid: pr.head.sha,
                 headRepository: pr.head.repo ? { id: 'repo-id', nameWithOwner: pr.head.repo.full_name } : null, baseRefName: pr.base.ref, baseRefOid: pr.base.sha,
+                baseRepository: { defaultBranchRef: { name: pr.base.repo.default_branch } },
             };
         });
         return { repository: { pullRequests: { nodes, pageInfo: { hasNextPage: end < list.length, endCursor: String(end) } } } };
@@ -467,6 +471,35 @@ describe('mergeConflictDetector - pull_request events', () => {
         assert.equal(result?.outcome, 'queued');
     });
 
+    test('a PR from an epic branch into another base is skipped when the plan recorded no epic PR', async () => {
+        epicPlans.set(`test-owner/test-repo#${EPIC}`, true);
+        routeGitHub({ 42: [{ labels: [], headRef: EPIC, baseRef: 'release/2.0' }] });
+        const result = await handlePullRequestConflictDetection(createMockPREvent(), createMockRedis(), 'cid', deps);
+        assert.equal(result?.reason, 'not_propr_pull_request');
+    });
+
+    test('a PR from an epic branch into the plan base branch is queued when the plan recorded no epic PR', async () => {
+        epicPlans.set(`test-owner/test-repo#${EPIC}`, { baseBranch: 'release/2.0' });
+        routeGitHub({ 42: [{ labels: [], headRef: EPIC, baseRef: 'release/2.0' }] });
+        const result = await handlePullRequestConflictDetection(createMockPREvent(), createMockRedis(), 'cid', deps);
+        assert.equal(result?.outcome, 'queued');
+    });
+
+    test('an epic PR whose execution is still active is skipped with epic_execution_active', async () => {
+        epicPlans.set(`test-owner/test-repo#${EPIC}`, { epicPrNumber: 42, executionStatus: 'active' });
+        routeGitHub({ 42: [{ draft: true, headRef: EPIC }] });
+        const result = await handlePullRequestConflictDetection(createMockPREvent(), createMockRedis(), 'cid', deps);
+        assert.equal(result?.reason, 'epic_execution_active');
+        assert.equal(mockQueueAdd.mock.callCount(), 0);
+    });
+
+    test('an epic PR whose execution completed is queued', async () => {
+        epicPlans.set(`test-owner/test-repo#${EPIC}`, { epicPrNumber: 42, executionStatus: 'completed' });
+        routeGitHub({ 42: [{ draft: true, labels: [], headRef: EPIC }] });
+        const result = await handlePullRequestConflictDetection(createMockPREvent(), createMockRedis(), 'cid', deps);
+        assert.equal(result?.outcome, 'queued');
+    });
+
     test('non-epic branches never trigger the epic plan lookup', async () => {
         routeGitHub({ 42: [{ labels: [] }] });
         const result = await handlePullRequestConflictDetection(createMockPREvent(), createMockRedis(), 'cid', deps);
@@ -617,6 +650,13 @@ describe('mergeConflictDetector - push events', () => {
         assert.deepEqual(results.map(result => result.outcome), ['queued']);
     });
 
+    test('a base advance skips an epic PR whose execution is still active', async () => {
+        epicPlans.set(`test-owner/test-repo#${EPIC}`, { executionStatus: 'active' });
+        routeGitHub({ 5: [{ draft: true, labels: [], headRef: EPIC }] });
+        const results = await handlePushConflictDetection(createMockPushEvent(), createMockRedis(), 'cid', deps);
+        assert.deepEqual(results.map(result => result.reason), ['epic_execution_active']);
+    });
+
     test('a base advance skips a fork PR on an epic-named branch', async () => {
         epicPlans.set(`test-owner/test-repo#${EPIC}`, true);
         routeGitHub({ 5: [{ labels: [], headRef: EPIC, headRepo: { full_name: 'outsider/test-repo' } }] });
@@ -746,6 +786,13 @@ describe('mergeConflictDetector - handleMergeCommand', () => {
     test('an unlabelled epic PR is queued', async () => {
         epicPlans.set(`test-owner/test-repo#${EPIC}`, true);
         routeGitHub({ 42: [{ draft: true, labels: [], headRef: EPIC }] });
+        const result = await handleMergeCommand({ owner: 'test-owner', repoName: 'test-repo', prNumber: 42, redisClient: createMockRedis(), correlationId: 'cid' });
+        assert.equal(result?.outcome, 'queued');
+    });
+
+    test('an explicit /merge on an epic PR whose execution is active is queued', async () => {
+        epicPlans.set(`test-owner/test-repo#${EPIC}`, { executionStatus: 'active' });
+        routeGitHub({ 42: [{ labels: [], headRef: EPIC }] });
         const result = await handleMergeCommand({ owner: 'test-owner', repoName: 'test-repo', prNumber: 42, redisClient: createMockRedis(), correlationId: 'cid' });
         assert.equal(result?.outcome, 'queued');
     });
