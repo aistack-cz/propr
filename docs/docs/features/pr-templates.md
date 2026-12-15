@@ -88,6 +88,8 @@ An epic pull request is titled by `epic_title`, not `title`, and the section is 
 [Epic] {{plan_name}}
 ```
 
+In `epic_title` only `{{plan_name}}`, `{{branch}}` and `{{repository}}` have values; other placeholders render empty or as zero.
+
 An empty or failing `epic_title` keeps the default title.
 
 ### Remove run statistics

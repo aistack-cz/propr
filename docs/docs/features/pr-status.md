@@ -83,7 +83,7 @@ Every title change adds a "changed the title" entry to the timeline, so the titl
 - When the pull request is merged or closed, ProPR removes the slot: one final rename, so closed pull request lists and release notes stay clean.
 - ProPR ignores the `edited` webhooks its own renames cause, so they start no work and no further update.
 
-ProPR keeps the emoji out of what it derives from the title itself. ProPR's merges (the MCP `merge_pull_request` tool, ProPR's own merge after checks pass, and native auto-merge) pass an explicit commit title without the slot: the title plus ` (#N)` for squash merges. Task titles such as `Fix PR #N: …`, notifications, `[Epic]` detection and the web UI read the title without the slot.
+ProPR keeps the emoji out of what it derives from the title itself. ProPR's merges (the MCP `merge_pull_request` tool, ProPR's own merge after checks pass, and native auto-merge) pass an explicit commit title without the slot: the title plus ` (#N)` for squash merges. Task titles such as `Fix PR #N: …`, notifications, epic detection (by head branch, or a legacy `[Epic]` title) and the web UI read the title without the slot.
 
 A merge made on GitHub is different. GitHub builds its default merge commit message from the title as it is at that moment, before ProPR can remove the slot, so a pull request merged on GitHub while its title still has the slot keeps it in that message (for example `✅➈ [3582 by …`). To keep it out, edit the commit message in GitHub's merge dialog, merge through ProPR, or turn off `prTitleStatus` for the repository.
 
