@@ -570,6 +570,8 @@ export * from './agents/syntheticRouting.js';
 export { describeAgentTermination, isIncompleteAgentExecution, resolveAgentTerminationReason, taskTerminalReasonForAgentTermination } from './agents/termination.js';
 export { applyRunSummarySelection, selectRunSummary, buildSummaryCandidates, NO_RUN_SUMMARY_TEXT } from './agents/runSummarySelection.js';
 export { generateCommitSubject, buildCommitSubjectPrompt } from './agents/commitSubjectGeneration.js';
+export { revisePullRequestText, buildPullRequestTextPrompt, parsePullRequestTextReply, acceptRevisedTitle, PULL_REQUEST_TEXT_TIMEOUT_MS } from './agents/pullRequestTextRevision.js';
+export type { PullRequestTextInput, PullRequestTextContext, PullRequestTextReply } from './agents/pullRequestTextRevision.js';
 export { AgentActivityWatchdog, AGENT_WATCHDOG_MESSAGE_PREFIX, describeAgentWatchdogTrip } from './claude/docker/agentActivityWatchdog.js';
 export type { AgentWatchdogRule, AgentWatchdogSettings, AgentWatchdogTrip } from './claude/docker/agentActivityWatchdog.js';
 export {

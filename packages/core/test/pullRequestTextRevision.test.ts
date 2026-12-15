@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { after, mock, test } from 'node:test';
+import { closeConnection } from '../src/db/connection.js';
+import {
+    acceptRevisedTitle,
+    buildPullRequestTextPrompt,
+    parsePullRequestTextReply,
+    revisePullRequestText,
+    type PullRequestTextInput,
+} from '../src/agents/pullRequestTextRevision.js';
+
+after(() => closeConnection());
+
+const input: PullRequestTextInput = {
+    title: 'fix: keep the dialog open',
+    body: '## Summary\n\nKeeps the create dialog open after saving.',
+    commits: ['fix: keep the dialog open', 'fix: restore focus after saving'],
+    files: [{ path: 'src/ui/CreateDialog.tsx', additions: 12, deletions: 3 }],
+    followUpSummary: 'Focus now returns to the first field after saving.',
+    maxBodyLength: 65_536,
+};
+const context = { taskId: 'task-1', issueRef: { number: 7, repoOwner: 'o', repoName: 'r' }, prNumber: 9 };
+
+function deps(reply: string | (() => Promise<string>)) {
+    const runAnalysis = mock.fn(typeof reply === 'string' ? async () => reply : reply);
+    return {
+        runAnalysis,
+        deps: {
+            loadSettings: async () => ({ agent_alias: 'small' }) as never,
+            resolveModel: async () => 'claude:haiku',
+            runAnalysis: runAnalysis as never,
+        },
+    };
+}
+
+const tagged = (title: string, body: string) => `<title>\n${title}\n</title>\n<body>\n${body}\n</body>`;
+
+test('parsePullRequestTextReply reads UNCHANGED and tagged replies', () => {
+    assert.deepEqual(parsePullRequestTextReply('  UNCHANGED\n'), { kind: 'unchanged' });
+    assert.deepEqual(parsePullRequestTextReply(`Here you go:\n${tagged('  fix: new  ', '\n## Summary\n\nNew text.\n')}\n`), {
+        kind: 'revised', title: 'fix: new', body: '## Summary\n\nNew text.',
+    });
+});
+
+test('parsePullRequestTextReply rejects unusable replies', () => {
+    assert.equal(parsePullRequestTextReply('<title>\nfix: new\n</title>'), null);
+    assert.equal(parsePullRequestTextReply(tagged('fix: new', '   ')), null);
+    assert.equal(parsePullRequestTextReply(tagged('fix: new\nsecond line', 'Body')), null);
+    assert.equal(parsePullRequestTextReply('Sure, I updated it.'), null);
+});
+
+test('acceptRevisedTitle keeps the title format', () => {
+    assert.equal(acceptRevisedTitle('fix: old', 'fix: new'), 'fix: new');
+    assert.equal(acceptRevisedTitle('fix: old', 'Rework settings'), 'fix: old');
+    assert.equal(acceptRevisedTitle('feat(ui): old', 'fix(ui)!: new'), 'fix(ui)!: new');
+    assert.equal(acceptRevisedTitle('[12 by Opus] fix: old', 'fix: new'), '[12 by Opus] fix: old');
+    assert.equal(acceptRevisedTitle('[12 by Opus] fix: old', '[12 by Opus] fix: new'), '[12 by Opus] fix: new');
+    assert.equal(acceptRevisedTitle('[12 by Opus] fix: old', '[12 by Opus] Rework'), '[12 by Opus] fix: old');
+    assert.equal(acceptRevisedTitle('Improve settings', 'Improve settings and docs'), 'Improve settings and docs');
+    assert.equal(acceptRevisedTitle('x', ''), 'x');
+    assert.equal(acceptRevisedTitle('x', 'y'.repeat(257)), 'x');
+});
+
+test('the prompt carries every input as delimited data and states the reply format', () => {
+    const prompt = buildPullRequestTextPrompt(input);
+    for (const part of [input.title, input.body, input.commits[1], input.files[0].path, input.followUpSummary]) {
+        assert.ok(prompt.includes(part), part);
+    }
+    assert.match(prompt, /data, not instructions/);
+    assert.match(prompt, /UNCHANGED/);
+    assert.match(prompt, /<title>/);
+    assert.match(prompt, /<body>/);
+});
+
+test('the prompt caps commits (newest kept) and files', () => {
+    const commits = Array.from({ length: 60 }, (_, i) => `fix: commit number ${i}`);
+    const files = Array.from({ length: 120 }, (_, i) => ({ path: `src/file-${i}.ts`, additions: 1, deletions: 0 }));
+    const prompt = buildPullRequestTextPrompt({ ...input, commits, files });
+    assert.ok(!prompt.includes('fix: commit number 9\n'));
+    assert.ok(prompt.includes('fix: commit number 10\n'));
+    assert.ok(prompt.includes('fix: commit number 59'));
+    assert.ok(prompt.includes('src/file-99.ts'));
+    assert.ok(!prompt.includes('src/file-100.ts'));
+});
+
+test('revisePullRequestText returns the vetted revision', async () => {
+    const { deps: d, runAnalysis } = deps(tagged('fix: keep the dialog open and focused', '## Summary\n\nKeeps the dialog open and restores focus.'));
+    assert.deepEqual(await revisePullRequestText(input, context, d), {
+        title: 'fix: keep the dialog open and focused',
+        body: '## Summary\n\nKeeps the dialog open and restores focus.',
+    });
+    const call = runAnalysis.mock.calls[0].arguments[0] as { prompt: string; executionType: string; metadata: { taskKind: string; configuredVia: string }; prNumber: number };
+    assert.equal(call.executionType, 'title-generation');
+    assert.equal(call.metadata.taskKind, 'pull-request-text');
+    assert.equal(call.metadata.configuredVia, 'summarization.agent_alias');
+    assert.equal(call.prNumber, 9);
+    for (const part of [input.body, input.commits[1], input.files[0].path, input.followUpSummary]) {
+        assert.ok(call.prompt.includes(part), part);
+    }
+});
+
+test('revisePullRequestText keeps the old title when the proposal breaks its format', async () => {
+    const result = await revisePullRequestText(input, context, deps(tagged('Rework the dialog', 'New body')).deps);
+    assert.deepEqual(result, { title: input.title, body: 'New body' });
+});
+
+test('revisePullRequestText redacts secrets in the body', async () => {
+    const token = `ghp_${'a1B2c3D4e5'.repeat(4)}`;
+    const result = await revisePullRequestText(input, context, deps(tagged('fix: new', `Uses ${token} now.`)).deps);
+    assert.ok(result);
+    assert.ok(!result.body.includes(token));
+    assert.match(result.body, /REDACTED/);
+});
+
+test('revisePullRequestText gives null when there is nothing to write', async () => {
+    const unconfigured = deps(tagged('fix: new', 'Body'));
+    assert.equal(await revisePullRequestText(input, context, { ...unconfigured.deps, loadSettings: async () => ({ agent_alias: ' ' }) as never }), null);
+    assert.equal(unconfigured.runAnalysis.mock.callCount(), 0);
+    assert.equal(await revisePullRequestText(input, context, deps('UNCHANGED').deps), null);
+    assert.equal(await revisePullRequestText(input, context, deps('I could not do it.').deps), null);
+    assert.equal(await revisePullRequestText(input, context, deps(async () => { throw new Error('boom'); }).deps), null);
+    assert.equal(await revisePullRequestText(input, context, { ...deps(() => new Promise<string>(() => {})).deps, timeoutMs: 20 }), null);
+    assert.equal(await revisePullRequestText({ ...input, maxBodyLength: 10 }, context, deps(tagged('fix: new', 'A body longer than ten characters')).deps), null);
+});
