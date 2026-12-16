@@ -279,6 +279,8 @@ services:
       # An absolute PROPR_DATA_DIR is mounted at the same path so host DB_FILENAME paths work.
       - ${PROPR_DATA_DIR:-./data}:${PROPR_DATA_DIR:-/usr/src/app/data}
       - /tmp/claude-logs:/tmp/claude-logs:ro
+      # Service log files (logs/services/api.log) survive container recreation.
+      - ./logs:/usr/src/app/logs
       - /var/run/docker.sock:/var/run/docker.sock
       - /tmp/git-processor:/tmp/git-processor
       # Vibe prompt cache — mounted by default for consistency with worker.
@@ -297,6 +299,8 @@ services:
       - DATA_DIR=${PROPR_DATA_DIR:-/usr/src/app/data}
       # Startup refuses a database outside this bind mount (e.g. a relative DB_FILENAME with a custom PROPR_DATA_DIR).
       - PROPR_DATA_MOUNT=${PROPR_DATA_DIR:-/usr/src/app/data}
+      # The api runs from packages/api; keep its log file in the mounted logs directory.
+      - PROPR_SERVICE_LOGS_DIR=/usr/src/app/logs/services
       - CLAUDE_CONFIG_PATH=${HOME:?HOME must be set}/.claude
       - CODEX_CONFIG_PATH=${HOME:?HOME must be set}/.codex
       - ANTIGRAVITY_CONFIG_PATH=${HOME:?HOME must be set}/.gemini

@@ -89,16 +89,41 @@ describe('createRotatingLogFile', () => {
         assert.equal(read(file), 'after\n');
     });
 
-    test('disables itself after an error', () => {
+    test('reports an error once and retries after the wait', async () => {
         const root = workspace();
         writeFileSync(join(root, 'blocked'), '');
         let errors = 0;
-        const writer = createRotatingLogFile(join(root, 'blocked', 'x.log'), {}, () => { errors += 1; });
+        const file = join(root, 'blocked', 'x.log');
+        const writer = createRotatingLogFile(file, { retryMs: 20 }, () => { errors += 1; });
         assert.doesNotThrow(() => {
             writer.write('one\n');
             writer.write('two\n');
         });
         assert.equal(errors, 1);
+        await sleep(30);
+        writer.write('three\n');
+        assert.equal(errors, 1, 'a continuing failure is reported once');
+        rmSync(join(root, 'blocked'));
+        await sleep(30);
+        writer.write('four\n');
+        assert.equal(read(file), 'four\n');
+    });
+
+    test('shares one file with another writer without failing', () => {
+        const file = join(workspace(), 'x.log');
+        let errors = 0;
+        const limits = { maxBytes: 12, maxFiles: 3, reopenCheckMs: 0 };
+        const first = createRotatingLogFile(file, limits, () => { errors += 1; });
+        const second = createRotatingLogFile(file, limits, () => { errors += 1; });
+        for (let index = 0; index < 20; index += 1) {
+            first.write(`a${index % 10}\n`);
+            second.write(`b${index % 10}\n`);
+        }
+        assert.equal(errors, 0);
+        for (const path of [file, `${file}.1`, `${file}.2`, `${file}.3`]) {
+            assert.ok(Buffer.byteLength(read(path)) <= 12, `${path} exceeds the limit`);
+        }
+        assert.equal(existsSync(`${file}.4`), false);
     });
 });
 
@@ -129,7 +154,15 @@ describe('openServiceLogFile', () => {
         assert.equal(read(join(cwd, 'logs', 'services', 'worker.log')), 'hello\n');
     });
 
-    test('writes no file from a worker thread', () => {
+    test('uses PROPR_SERVICE_LOGS_DIR when it is set', () => {
+        const cwd = workspace();
+        const directory = join(workspace(), 'elsewhere');
+        openServiceLogFile({ NODE_ENV: 'production', PROPR_SERVICE_LOGS_DIR: directory }, 'server.js', cwd)?.write('hello\n');
+        assert.equal(read(join(directory, 'api.log')), 'hello\n');
+        assert.equal(existsSync(join(cwd, 'logs')), false);
+    });
+
+        test('writes no file from a worker thread', () => {
         // A worker thread inherits the process's argv, so without this gate it
         // would open a second writer on its service's file.
         assert.equal(openServiceLogFile({ NODE_ENV: 'production' }, 'server.js', workspace(), false), null);

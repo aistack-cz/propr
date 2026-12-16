@@ -11,6 +11,8 @@ export const SERVICE_LOG_MAX_BYTES = 20 * 1024 * 1024;
 export const SERVICE_LOG_MAX_FILES = 5;
 /** How often the writer checks that its path still names the open file. */
 const REOPEN_CHECK_MS = 1000;
+/** How long the writer waits after an error before it tries the file again. */
+const RETRY_MS = 30_000;
 
 export interface LogLineWriter {
     write(line: string): void;
@@ -27,7 +29,7 @@ const SERVICE_ENTRIES: Readonly<Record<string, string>> = {
 
 function reportFailure(): void {
     // No error text: it may carry paths or record contents.
-    process.stderr.write('service log file unavailable; logging to stdout only\n');
+    process.stderr.write('service log file unavailable; logging to stdout only until it can be written again\n');
 }
 
 /**
@@ -35,22 +37,26 @@ function reportFailure(): void {
  * non-empty file past `maxBytes`, the file becomes `.1`, `.1` becomes `.2` and
  * so on; the file past `maxFiles` is dropped. At most every `reopenCheckMs` it
  * reopens the path if the file was deleted or replaced, so clearing a log by
- * hand does not send later lines to a deleted file. Any error disables the
- * writer for the rest of the process after one `onError` call; `write` never
- * throws.
+ * hand does not send later lines to a deleted file. The same check refreshes
+ * the size, since another process (a second replica, or the old container
+ * during an upgrade) may append to and rotate the same file. After an error
+ * the writer drops lines for `retryMs` and then tries again; `onError` is
+ * called once per run of failures. `write` never throws.
  */
 export function createRotatingLogFile(
     filePath: string,
-    limits: { maxBytes?: number; maxFiles?: number; reopenCheckMs?: number } = {},
+    limits: { maxBytes?: number; maxFiles?: number; reopenCheckMs?: number; retryMs?: number } = {},
     onError: (error: unknown) => void = reportFailure,
 ): LogLineWriter {
     const maxBytes = limits.maxBytes ?? SERVICE_LOG_MAX_BYTES;
     const maxFiles = limits.maxFiles ?? SERVICE_LOG_MAX_FILES;
     const reopenCheckMs = limits.reopenCheckMs ?? REOPEN_CHECK_MS;
+    const retryMs = limits.retryMs ?? RETRY_MS;
     let fd: number | null = null;
     let checkedAt = 0;
     let size = 0;
-    let disabled = false;
+    let retryAt = 0;
+    let failing = false;
 
     const open = (): number => {
         // Owner-only: lines can carry task details that stdout's container log
@@ -68,50 +74,61 @@ export function createRotatingLogFile(
         fd = null;
         try { fs.closeSync(current); } catch { /* already unusable */ }
     };
-    /** True when the path no longer names the open file (deleted or replaced). */
-    const pathMoved = (current: number): boolean => {
+    /** The open file's size, or null when the path no longer names it (deleted or replaced). */
+    const currentSize = (current: number): number | null => {
         try {
-            return fs.statSync(filePath).ino !== fs.fstatSync(current).ino;
+            const open = fs.fstatSync(current);
+            return fs.statSync(filePath).ino === open.ino ? open.size : null;
         } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
             throw error;
+        }
+    };
+    /** Another writer may have moved `from` already; that is not an error. */
+    const renameIfPresent = (from: string, to: string): void => {
+        try {
+            fs.renameSync(from, to);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         }
     };
     const rotate = (): number => {
         close();
         fs.rmSync(`${filePath}.${maxFiles}`, { force: true });
         for (let index = maxFiles - 1; index >= 1; index -= 1) {
-            const from = `${filePath}.${index}`;
-            if (fs.existsSync(from)) fs.renameSync(from, `${filePath}.${index + 1}`);
+            renameIfPresent(`${filePath}.${index}`, `${filePath}.${index + 1}`);
         }
-        try {
-            fs.renameSync(filePath, `${filePath}.1`);
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-        }
+        renameIfPresent(filePath, `${filePath}.1`);
         return open();
     };
 
     return {
         write(line: string): void {
-            if (disabled) return;
+            const now = Date.now();
+            if (now < retryAt) return;
             try {
                 let target = fd;
-                const now = Date.now();
                 if (target !== null && now - checkedAt >= reopenCheckMs) {
                     checkedAt = now;
-                    if (pathMoved(target)) {
+                    const shared = currentSize(target);
+                    if (shared === null) {
                         close();
                         target = null;
+                    } else {
+                        size = shared;
                     }
                 }
                 if (target === null) target = open();
                 if (size > 0 && size + Buffer.byteLength(line) > maxBytes) target = rotate();
                 size += fs.writeSync(target, line);
+                failing = false;
             } catch (error) {
-                disabled = true;
                 close();
-                onError(error);
+                retryAt = now + retryMs;
+                if (!failing) {
+                    failing = true;
+                    onError(error);
+                }
             }
         },
     };
@@ -143,5 +160,8 @@ export function openServiceLogFile(
     if (env.PROPR_SERVICE_LOGS === '0') return null;
     const service = serviceNameForEntry(entry);
     if (!service) return null;
-    return createRotatingLogFile(join(cwd, 'logs', 'services', `${service}.log`));
+    // A service that does not run from the app root (the source compose api
+    // runs in packages/api) names the directory with PROPR_SERVICE_LOGS_DIR.
+    const directory = env.PROPR_SERVICE_LOGS_DIR || join(cwd, 'logs', 'services');
+    return createRotatingLogFile(join(directory, `${service}.log`));
 }
