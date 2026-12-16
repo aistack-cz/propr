@@ -13,6 +13,7 @@ import {
 } from '../config/mergeConflictSettings.js';
 import { getIssueQueue } from '../queue/taskQueue.js';
 import { getMergeConflictAttemptsKey, getMergeConflictIdempotencyKey } from '../utils/constants.js';
+import { epicCandidateOf, findPlanEpicPullRequest, type EpicPullRequestCandidate, type PlanEpicPullRequest } from './epicPullRequestOwnership.js';
 import type { MergeConflictJobData } from '../queue/taskQueue.types.js';
 
 export { CONFLICT_PUSH_DEBOUNCE_MS, debounceConflictPush } from './mergeConflictPushDebounce.js';
@@ -24,8 +25,8 @@ export { CONFLICT_PUSH_DEBOUNCE_MS, debounceConflictPush } from './mergeConflict
  * always be explained from the logs:
  * - auto_resolve_disabled: the effective repository/instance setting is off
  * - pull_request_closed: the PR is no longer open
- * - draft_pull_request: drafts are left alone until they are ready for review
  * - fork_pull_request: the head repository no longer exists, so nothing can be pushed
+ * - epic_execution_active: a plan's epic PR whose execution is still merging children into the epic branch
  * - not_propr_pull_request: no pr_label, processing label, llm-* label or tasks row
  * - mergeability_unknown: GitHub still had not computed mergeability after polling
  * - not_conflicted: GitHub reports the PR as mergeable
@@ -35,8 +36,8 @@ export { CONFLICT_PUSH_DEBOUNCE_MS, debounceConflictPush } from './mergeConflict
 export type ConflictSkipReason =
     | 'auto_resolve_disabled'
     | 'pull_request_closed'
-    | 'draft_pull_request'
     | 'fork_pull_request'
+    | 'epic_execution_active'
     | 'not_propr_pull_request'
     | 'mergeability_unknown'
     | 'not_conflicted'
@@ -65,7 +66,7 @@ export interface ConflictPullRequest {
     mergeable_state?: string | null;
     labels?: unknown;
     head: { ref: string; sha: string; repo?: { full_name?: string } | null };
-    base: { ref: string; sha: string };
+    base: { ref: string; sha: string; repo?: { default_branch?: string | null } | null };
 }
 
 export interface MergeConflictRedis {
@@ -130,11 +131,13 @@ async function defaultHasTaskForPullRequest(repository: string, prNumber: number
 
 /**
  * A PR is ProPR-managed when it carries the PR label, a processing label (or the
- * AI primary tag), an `llm-*` model label, or ProPR has a task row for it.
+ * AI primary tag), an `llm-*` model label, is the epic PR of a plan
+ * (`findPlanEpicPullRequest`), or ProPR has a task row for it. A caller that
+ * already looked the epic plan up passes the result as `epicPullRequest`.
  * Human pull requests have none of these and stay untouched.
  */
 export async function isProprManagedPullRequest(
-    options: { repository: string; prNumber: number; labels: unknown },
+    options: { repository: string; prNumber: number; labels: unknown; epic?: EpicPullRequestCandidate; epicPullRequest?: PlanEpicPullRequest | null },
     deps: MergeConflictDetectionDeps = {}
 ): Promise<boolean> {
     const labelNames = normalizeLabelNames(options.labels);
@@ -144,6 +147,9 @@ export async function isProprManagedPullRequest(
         const modelLabel = modelLabelRegex();
         if (labelNames.some(name => modelLabel.test(name))) return true;
     }
+    const lookUpEpic = options.epicPullRequest === undefined && options.epic;
+    const epicPullRequest = lookUpEpic ? await findPlanEpicPullRequest(options.repository, lookUpEpic) : options.epicPullRequest;
+    if (epicPullRequest) return true;
     try {
         return await (deps.hasTaskForPullRequest ?? defaultHasTaskForPullRequest)(options.repository, options.prNumber);
     } catch (error) {
@@ -283,16 +289,17 @@ export async function maybeQueueConflictResolution(options: MaybeQueueConflictRe
     const first = options.pullRequest ?? await read();
 
     if (first.state !== 'open') return skip(log, context, 'pull_request_closed');
-    if (first.draft) return skip(log, context, 'draft_pull_request');
     if (!first.head.repo) return skip(log, context, 'fork_pull_request', { headRef: first.head.ref });
-    if (!await isProprManagedPullRequest({ repository, prNumber, labels: first.labels }, deps)) {
+    const epicPullRequest = await findPlanEpicPullRequest(repository, epicCandidateOf(first));
+    if (!await isProprManagedPullRequest({ repository, prNumber, labels: first.labels, epicPullRequest }, deps)) {
         return skip(log, context, 'not_propr_pull_request', { labels: normalizeLabelNames(first.labels) });
     }
+    // Children are still merged into the epic branch; a resolution pushed now would race them. The next
+    // base advance or sweep after the execution ends picks the epic PR up, and /merge still works.
+    if (epicPullRequest?.executionActive) return skip(log, context, 'epic_execution_active', { headRef: first.head.ref });
 
     const { pr, mergeability } = await pollMergeability(read, deps, first);
     if (pr.state !== 'open') return skip(log, context, 'pull_request_closed');
-    // Polling may return a newer read; the PR can be converted to draft meanwhile.
-    if (pr.draft) return skip(log, context, 'draft_pull_request');
     if (mergeability === 'unknown') {
         return skip(log, context, 'mergeability_unknown', { mergeableState: pr.mergeable_state ?? null, headSha: pr.head.sha, baseSha: pr.base.sha });
     }
@@ -357,14 +364,14 @@ interface FanoutPage {
             pageInfo: { hasNextPage: boolean; endCursor: string | null };
             nodes: Array<{
                 number: number;
-                isDraft: boolean;
                 mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
                 labels: { nodes: Array<{ name: string }> };
                 headRefName: string;
                 headRefOid: string;
-                headRepository: { id: string } | null;
+                headRepository: { id: string; nameWithOwner: string } | null;
                 baseRefName: string;
                 baseRefOid: string;
+                baseRepository: { defaultBranchRef: { name: string } | null } | null;
             }>;
         };
     } | null;
@@ -375,10 +382,10 @@ const FANOUT_QUERY = `query ConflictSweep($owner: String!, $repo: String!, $base
         pullRequests(states: OPEN, baseRefName: $base, first: $first, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
             pageInfo { hasNextPage endCursor }
             nodes {
-                number isDraft mergeable
+                number mergeable
                 labels(first: 100) { nodes { name } }
-                headRefName headRefOid headRepository { id }
-                baseRefName baseRefOid
+                headRefName headRefOid headRepository { id nameWithOwner }
+                baseRefName baseRefOid baseRepository { defaultBranchRef { name } }
             }
         }
     }
@@ -411,13 +418,13 @@ async function listFanoutPage(octokit: Octokit, options: FanoutOptions, log: Ret
     await redisClient.set(cursorKey, next ?? '', 'EX', FANOUT_CURSOR_TTL_SECONDS).catch(error => {
         log.warn({ owner, repoName, baseBranch, error: (error as Error).message }, 'Could not save the merge conflict sweep cursor');
     });
-    return (page?.nodes ?? []).filter(pr => pr && !pr.isDraft && pr.headRepository).map(pr => ({
+    return (page?.nodes ?? []).filter(pr => pr && pr.headRepository).map(pr => ({
         number: pr.number,
         state: 'open',
         labels: pr.labels.nodes,
         mergeable: pr.mergeable === 'UNKNOWN' ? null : pr.mergeable === 'MERGEABLE',
-        head: { ref: pr.headRefName, sha: pr.headRefOid, repo: {} },
-        base: { ref: pr.baseRefName, sha: pr.baseRefOid },
+        head: { ref: pr.headRefName, sha: pr.headRefOid, repo: { full_name: pr.headRepository?.nameWithOwner } },
+        base: { ref: pr.baseRefName, sha: pr.baseRefOid, repo: { default_branch: pr.baseRepository?.defaultBranchRef?.name ?? null } },
     }));
 }
 

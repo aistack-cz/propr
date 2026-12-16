@@ -218,8 +218,14 @@ giving up. A pull request is conflicted when GitHub reports `mergeable: false`
 or `mergeable_state: "dirty"`.
 
 Only ProPR pull requests are touched: those carrying the PR label, a processing
-label or the AI primary tag, an `llm-*` model label, or that ProPR has a task
-for. Human pull requests are never modified. Each head+base pair is queued once
+label or the AI primary tag, an `llm-*` model label, the epic pull request of a
+plan (from a branch in the repository itself, never a fork), or that ProPR has a
+task for. Human pull requests are never modified.
+Draft pull requests, epic pull requests included, are resolved like any other
+ProPR pull request. An epic pull request is waited out while its plan's
+execution is still merging child pull requests into the epic branch; the next
+base advance or sweep after the execution ends picks it up, and `/merge` works
+at any time. Each head+base pair is queued once
 (for 30 minutes), and a pull request gets at most 3 automatic attempts in 24
 hours so a constantly moving base cannot cause a loop.
 
@@ -242,9 +248,9 @@ Every decision not to act is logged at `info` (`warn` for
 |---|---|
 | `auto_resolve_disabled` | The effective setting for the repository is off. |
 | `pull_request_closed` | The pull request is no longer open. |
-| `draft_pull_request` | Drafts are left alone until they are ready for review. |
 | `fork_pull_request` | The head repository no longer exists. |
-| `not_propr_pull_request` | No ProPR label and no ProPR task for the pull request. |
+| `epic_execution_active` | An epic pull request whose plan execution is still merging children into it. |
+| `not_propr_pull_request` | No ProPR label, not a plan's epic pull request, and no ProPR task for the pull request. |
 | `mergeability_unknown` | GitHub had still not computed mergeability after polling. |
 | `not_conflicted` | GitHub reports the pull request as mergeable. |
 | `already_queued` | This exact head+base state was already queued. |
