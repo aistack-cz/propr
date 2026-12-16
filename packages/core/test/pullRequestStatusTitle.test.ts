@@ -430,10 +430,13 @@ test('[Epic] detection accepts titles with and without the slot', () => {
 });
 
 test('epic pull requests are recognised by branch, or by the legacy title', () => {
-    assert.equal(isEpicPullRequest({ title: 'feat: Plan', head: { ref: '800-epic-plan-branch-x7y' } }), true);
-    assert.equal(isEpicPullRequest({ title: '◔ 1/5 [Epic] Plan', head: { ref: 'some-branch' } }), true);
-    assert.equal(isEpicPullRequest({ title: 'feat: Plan', head: { ref: '42-fix-login' } }), false);
-    assert.equal(isEpicPullRequest({ title: null, head: null }), false);
+    const repo = { full_name: 'owner/repo' };
+    assert.equal(isEpicPullRequest({ title: 'feat: Plan', head: { ref: '800-epic-plan-branch-x7y', repo } }, 'Owner/Repo'), true);
+    assert.equal(isEpicPullRequest({ title: '◔ 1/5 [Epic] Plan', head: { ref: 'some-branch', repo } }, 'owner/repo'), true);
+    assert.equal(isEpicPullRequest({ title: 'feat: Plan', head: { ref: '42-fix-login', repo } }, 'owner/repo'), false);
+    assert.equal(isEpicPullRequest({ title: null, head: null }, 'owner/repo'), false);
+    // A fork's branch named like an epic branch is not an epic PR.
+    assert.equal(isEpicPullRequest({ title: 'feat: Plan', head: { ref: '800-epic-plan-branch-x7y', repo: { full_name: 'outsider/repo' } } }, 'owner/repo'), false);
 });
 
 // --- A freshly pushed head before its checks exist (#3590) ---

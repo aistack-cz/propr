@@ -325,7 +325,7 @@ export async function handlePlanPRUpdate(
 
         await checkRenamesFromPRBody(payload, repository, prNumber, log);
 
-        if (isEpicPullRequest(payload.pull_request)) {
+        if (isEpicPullRequest(payload.pull_request, repository)) {
             if (action === 'opened') {
                 await handleEpicPROpened(payload, repository, prNumber, log);
             }

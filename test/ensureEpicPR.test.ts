@@ -288,7 +288,7 @@ describe('ensureEpicPR', () => {
                 planName: 'My Amazing Feature'
             });
 
-            assert.strictEqual(capturedTitle, '[Epic] My Amazing Feature');
+            assert.strictEqual(capturedTitle, 'feat: My Amazing Feature');
         });
 
     });

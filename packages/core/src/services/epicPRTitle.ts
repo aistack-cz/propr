@@ -1,8 +1,7 @@
-import { PR_TEMPLATE_MAX_BYTES, PR_TEMPLATE_PATH, composePrTitle, parsePrTemplate } from '@propr/shared';
+import { PR_TEMPLATE_MAX_BYTES, PR_TEMPLATE_PATH, PR_TEMPLATE_PLACEHOLDERS, composePrTitle, parsePrTemplate, type PrTemplateValues } from '@propr/shared';
 import type { getAuthenticatedOctokit } from '../auth/githubAuth.js';
 import logger from '../utils/logger.js';
 import { redactSecrets } from '../utils/secretRedaction.js';
-import { buildPrTemplateValues } from '../workflow/prTemplate.js';
 
 type OctokitLike = Awaited<ReturnType<typeof getAuthenticatedOctokit>>;
 
@@ -11,6 +10,20 @@ const COMMIT_HEADER = /^[a-z]+(\([^)\s]+\))?!?: \S/;
 /** The plan name when it already starts with a commit-format header, else `feat: <plan name>`. */
 export function defaultEpicPRTitle(planName: string): string {
     return COMMIT_HEADER.test(planName) ? planName : `feat: ${planName}`;
+}
+
+/**
+ * Placeholder values for `epic_title`: `plan_name`, `branch` and `repository`;
+ * every other placeholder renders empty. Built here rather than with
+ * workflow/prTemplate's buildPrTemplateValues, whose model lookups would pull
+ * the database connection into epicPRService.
+ */
+function epicTitleValues(input: { planName: string; branch: string; repository: string }): PrTemplateValues {
+    const values = Object.fromEntries(Object.keys(PR_TEMPLATE_PLACEHOLDERS).map(name => [name, ''])) as PrTemplateValues;
+    values.plan_name = redactSecrets(input.planName.replace(/\s+/g, ' ').trim());
+    values.branch = redactSecrets(input.branch);
+    values.repository = redactSecrets(input.repository);
+    return values;
 }
 
 async function readTemplate(octokit: Pick<OctokitLike, 'request'>, owner: string, repo: string, ref: string): Promise<string> {
@@ -36,7 +49,7 @@ export async function resolveEpicPRTitle(
     const fallback = defaultEpicPRTitle(input.planName);
     try {
         const content = await readTemplate(octokit, input.owner, input.repo, input.targetBranch);
-        const values = buildPrTemplateValues({ planName: input.planName, branch: input.branch, repository: `${input.owner}/${input.repo}` });
+        const values = epicTitleValues({ planName: input.planName, branch: input.branch, repository: `${input.owner}/${input.repo}` });
         return composePrTitle(fallback, parsePrTemplate(content), values, redactSecrets, 'epic_title');
     } catch (error) {
         const context = { owner: input.owner, repo: input.repo, targetBranch: input.targetBranch, error: (error as Error).message };
