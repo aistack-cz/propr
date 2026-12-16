@@ -3,6 +3,7 @@ import type { Logger } from 'pino';
 import { UnknownAgentAliasError, type getAuthenticatedOctokit, type IssueJobData, type IssueRetryRequest, type JobResult, type RetryRunChild } from '@propr/core';
 import { durableIssueChildKey } from './issueDispatchIdentity.js';
 import type { DispatcherDeps, Submission } from './issueJobDispatcher.js';
+import { EpicBranchUnknownError } from './epicDispatchBase.js';
 import { publishRepeatedNotice } from './repeatedNoticeComment.js';
 
 // Only ordinary selected polls are consumed. Deferred deliveries, retries
@@ -50,10 +51,14 @@ export async function handleDispatchFailure(
 ): Promise<never> {
     const { job, issueRef, submission, octokit, log } = context;
     const { id: jobId } = job;
-    if (error instanceof UnknownAgentAliasError && octokit) {
-        log.error({ jobId, issue: issueRef.number, agentAlias: error.alias }, error.message);
+    if ((error instanceof UnknownAgentAliasError || error instanceof EpicBranchUnknownError) && octokit) {
+        const alias = error instanceof UnknownAgentAliasError ? error.alias : undefined;
+        const notice = alias !== undefined
+            ? { kind: 'agent-configuration', fingerprint: alias }
+            : { kind: 'epic-branch', fingerprint: String(issueRef.number) };
+        log.error({ jobId, issue: issueRef.number, ...(alias !== undefined ? { agentAlias: alias } : {}) }, error.message);
         await publishRepeatedNotice(octokit, { owner: issueRef.repoOwner, repo: issueRef.repoName, issueNumber: issueRef.number }, {
-            kind: 'agent-configuration', scope: 'dispatch', fingerprint: error.alias, body: error.message,
+            ...notice, scope: 'dispatch', body: error.message,
         }, { log });
         if (submission && !deps.persistMatrix) await deps.recordDispatchFailure(submission.id, error.message);
         throw new UnrecoverableError(error.message);

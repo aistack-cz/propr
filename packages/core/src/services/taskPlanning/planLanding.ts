@@ -236,8 +236,13 @@ export function parseContext(value: unknown): Record<string, unknown> {
  */
 export function planUsesEpic(contextConfig: unknown): boolean {
     const context = parseContext(contextConfig);
-    if (typeof context.epicLabel === 'string' && context.epicLabel.startsWith('base-') && context.epicLabel.length > 5) return true;
-    return storedEpicPrNumber(context) !== null;
+    return storedEpicLabel(context) !== null || storedEpicPrNumber(context) !== null;
+}
+
+/** The plan's epic branch selector (`context_config.epicLabel`), when it is a usable `base-<branch>` label. */
+export function storedEpicLabel(context: Record<string, unknown>): string | null {
+    const label = context.epicLabel;
+    return typeof label === 'string' && label.startsWith('base-') && label.length > 5 ? label : null;
 }
 
 /** The plan's recorded epic pull request (`context_config.epicPrNumber`), when it is a valid number. */
