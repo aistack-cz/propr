@@ -8,8 +8,18 @@ of the fork and publishes:
   `<version>-g<short sha>` (for example `0.9.4-g892f1e3`) and `sha-<full sha>`;
 - a `propr-cli` package of the same version, attached to the prerelease
   `own-<version>-g<short sha>`. Its launcher manifest names those two images.
-  The agent, docs, Redis and tunnel images stay the ones the release manifest
-  names (`propr/agent:<release>` and so on).
+  The docs, Redis and tunnel images stay the ones the release manifest names.
+
+The workflow builds the commit's own `scripts/own-images.mjs`, so `ref` must
+contain this change: a release tag or a branch cut before it fails at once.
+
+**The agent image is not the release one.** Tasks do not run on the
+manifest's `propr/agent:<release>`. The app works out its own tag,
+`propr/agent:bundle-<CLI versions hash>-<content hash>`, from the commit's
+`Dockerfile.agent`, agent scripts and default CLI versions. It pulls that tag
+from Docker Hub when upstream published it, and otherwise the worker builds it
+locally. A fork commit usually needs the local build: the first agent task
+waits for it, and the host needs several GB of free disk for it.
 
 `propr start` reads its images only from the manifest inside the installed
 CLI. Installing the fork's package is therefore the switch, and installing the
@@ -68,8 +78,10 @@ manifest; switch back to stable first.
 - The logs of the API and the daemon show the migrations finished, with no
   migration errors.
 - The UI loads and lists the repositories and the recent tasks.
+- The worker log shows the `propr/agent:bundle-…` image pulled or built, and
+  `docker images propr/agent` lists it.
 - A small test issue runs an agent task through to a pull request. This
-  confirms the agent image still resolves.
+  confirms the agent image resolves.
 - On a pull request with a failing check: one follow-up per head commit, and no
   chain of follow-ups on a check listed as non-blocking.
 

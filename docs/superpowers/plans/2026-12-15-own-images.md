@@ -14,7 +14,7 @@
 
 - Build version: `<root package.json version>-g<first 7 chars of sha>`, e.g. `0.9.4-g892f1e3`. The sha must be 40 lowercase hex.
 - Namespace: `ghcr.io/<lowercased repository owner>/propr`; images `<ns>/app`, `<ns>/ui`, tags `<build version>` and `sha-<full sha>`.
-- Launcher manifest: `version` = build version, `git_sha` = sha, `registry` = namespace, `images.app`/`images.ui` = `<ns>/{app,ui}:<build version>`, every other image entry copied unchanged from `docker/launcher/manifest.json`.
+- Launcher manifest: `version` = build version, `git_sha` = sha, `registry` unchanged, `images.app`/`images.ui` = `<ns>/{app,ui}:<build version>`, every other image entry copied unchanged from `docker/launcher/manifest.json`.
 - Release tag `own-<build version>`, prerelease, target = sha, asset = the CLI tarball.
 - Workflow: `workflow_dispatch` only, input `ref` default `main`, job `if: github.repository != 'integry/propr'`, `runs-on: ubuntu-24.04`, linux/amd64 only, action pins copied from `dev-app-image.yml`.
 - Do not modify package.json versions, `build-images.sh`, `build-publish.mjs` or the launcher.
@@ -50,7 +50,7 @@
   - `ownBuildVersion('0.9.4', '892f1e3f2' + 'a'.repeat(31))` → `'0.9.4-g892f1e3'`; sha `'0123456' + 'a'.repeat(33)` → `'0.9.4-g0123456'`; `ownBuildVersion('0.9.4', 'abc')` and an uppercase sha throw.
   - `ownNamespace('My-Org')` → `'ghcr.io/my-org/propr'`; `ownNamespace('')` throws.
   - `ownImageTags('ghcr.io/o/propr', 'app', '0.9.4-gaaaaaaa', 'a'.repeat(40))` deep-equals the two tags.
-  - `ownLauncherManifest` with base `{ version: '0.9.4', git_sha: 'x', registry: 'propr', images: { app: 'propr/app:0.9.4', ui: 'propr/ui:0.9.4', docs: 'propr/docs:0.9.4', agent: 'propr/agent:0.9.4', redis: 'redis:7-alpine', extra: 'e:1' } }` → app/ui on the namespace with the build version, docs/agent/redis/extra unchanged, `registry`, `version`, `git_sha` replaced, base object unchanged.
+  - `ownLauncherManifest` with base `{ version: '0.9.4', git_sha: 'x', registry: 'propr', images: { app: 'propr/app:0.9.4', ui: 'propr/ui:0.9.4', docs: 'propr/docs:0.9.4', agent: 'propr/agent:0.9.4', redis: 'redis:7-alpine', extra: 'e:1' } }` → app/ui on the namespace with the build version, docs/agent/redis/extra and `registry` unchanged, `version`, `git_sha` replaced, base object unchanged.
   - The real `docker/launcher/manifest.json` passes through `ownLauncherManifest` with only `app` and `ui` image entries changed.
   - `plan` command (spawn `node scripts/own-images.mjs plan --sha <sha> --owner O`) prints exactly the four `key=value` lines.
 

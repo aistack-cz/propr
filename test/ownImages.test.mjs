@@ -40,7 +40,7 @@ test('each image gets a version tag and a commit tag', () => {
   ]);
 });
 
-test('the launcher manifest points app and ui at the built images and keeps the rest', () => {
+test('the launcher manifest points app and ui at the built images and keeps the rest, registry included', () => {
   const base = {
     version: '0.9.4',
     git_sha: 'x',
@@ -59,7 +59,9 @@ test('the launcher manifest points app and ui at the built images and keeps the 
   assert.deepEqual(manifest, {
     version: '0.9.4-g892f1e3',
     git_sha: SHA,
-    registry: 'ghcr.io/o/propr',
+    // The launcher checks freshness only under `registry`; keeping `propr`
+    // keeps the agent and docs images re-pulled when they change upstream.
+    registry: 'propr',
     images: {
       app: 'ghcr.io/o/propr/app:0.9.4-g892f1e3',
       ui: 'ghcr.io/o/propr/ui:0.9.4-g892f1e3',

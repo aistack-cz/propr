@@ -28,9 +28,11 @@ with `propr start` instead of the released `propr/app` and `propr/ui` images.
   (`DOCKERHUB_NS=ghcr.io/<owner>/propr`), then tagged `<build version>` and
   `sha-<full sha>` and pushed with the workflow's `GITHUB_TOKEN`.
 - CLI: `npm run cli:pack`, then a small tested script rewrites the staged
-  launcher manifest: app and UI point at the new images, `registry` at the ghcr
-  namespace, docs and agent stay on upstream's released images (the app
-  resolves `propr/agent` itself). The tarball is attached to a GitHub
+  launcher manifest: app and UI point at the new images. `registry` stays
+  `propr`, because the launcher probes freshness only for images under it, and
+  docs and agent stay on upstream's released images. The app does not run
+  tasks on the manifest's agent image: it pulls or builds its own
+  `propr/agent:bundle-…` tag (see the guide). The tarball is attached to a GitHub
   prerelease `own-<build version>` so a host can install it by URL with no
   token.
 - A check step runs the built app image and compares the reported version.

@@ -9,8 +9,8 @@
  *       built app and UI images, packs it into <dir> and prints tarball=<path>
  *
  * A build is `<package version>-g<short sha>` and is published as
- * ghcr.io/<owner>/propr/{app,ui}. The agent, docs and other images stay the
- * ones the committed launcher manifest names (read from git, because
+ * ghcr.io/<owner>/propr/{app,ui}. The docs and other images stay the ones
+ * the committed launcher manifest names (read from git, because
  * build-images.sh rewrites the working-tree copy). Images are built by
  * scripts/build-images.sh and the package by build-publish.mjs, unchanged.
  */
@@ -41,10 +41,15 @@ export function ownImageTags(namespace, name, version, sha) {
   return [`${namespace}/${name}:${version}`, `${namespace}/${name}:sha-${sha}`];
 }
 
+/**
+ * `registry` stays the base value: the launcher probes registry freshness only
+ * for images under it, and the agent and docs images stay upstream's. The
+ * built app and UI tags are unique per commit, so they need no such probe.
+ */
 export function ownLauncherManifest(base, { namespace, version, sha }) {
   const images = { ...base.images };
   for (const name of OWN_IMAGES) images[name] = `${namespace}/${name}:${version}`;
-  return { ...base, version, git_sha: sha, registry: namespace, images };
+  return { ...base, version, git_sha: sha, images };
 }
 
 const runGit = args => execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' });

@@ -5,7 +5,8 @@ name: Own Images
 # a propr-cli package whose launcher manifest names those images. The package
 # is attached to a prerelease own-<version>-g<short sha>, so a host installs
 # it with `npm i -g <asset URL>` and `propr start` runs these images. The
-# agent, docs and other images stay the ones the launcher manifest names.
+# docs and other images stay the ones the launcher manifest names; the app
+# pulls or builds its own agent bundle image.
 # Started by hand only; see docs/operations/own-images.md. The decisions live
 # in scripts/own-images.mjs, tested by test/ownImages.test.mjs.
 
@@ -13,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Branch, tag or commit to build'
+        description: 'Branch, tag or commit to build (must contain scripts/own-images.mjs)'
         required: true
         default: 'main'
         type: string
@@ -45,6 +46,13 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+
+      - name: Check the commit can be built this way
+        run: |
+          if [ ! -f scripts/own-images.mjs ]; then
+            echo "::error::The requested ref has no scripts/own-images.mjs. Build a commit that contains the own-images change." >&2
+            exit 1
+          fi
 
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
