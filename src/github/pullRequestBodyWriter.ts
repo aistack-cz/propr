@@ -14,6 +14,14 @@ export interface PullRequestBodyTarget {
     repo: string;
     pullNumber: number;
     body: string;
+    /** Rewrites the title too, keeping its live status slot. Left out, the title is untouched. */
+    title?: string;
+    /**
+     * The editable text (title without status slot, body without status block) the
+     * change is based on. If the live text differs, nothing is written and an error
+     * named PullRequestTextChangedError is thrown.
+     */
+    expected?: { title: string; body: string };
 }
 
 interface StatusCore {
@@ -38,6 +46,7 @@ export async function writePullRequestBody<T = { data: { body?: string | null } 
     if (update) return await update<T>(octokit, target);
     return await octokit.request<T>('PATCH /repos/{owner}/{repo}/pulls/{pull_number}', {
         owner: target.owner, repo: target.repo, pull_number: target.pullNumber, body: target.body,
+        ...(target.title === undefined ? {} : { title: target.title }),
     });
 }
 

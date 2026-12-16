@@ -1,5 +1,5 @@
 import type { Redis } from 'ioredis';
-import { hasStatusSlot, PR_BODY_MAX_LENGTH, readStatusSlot } from '@propr/shared';
+import { hasStatusSlot, readStatusSlot } from '@propr/shared';
 import { GitHubRateLimitError, withGitHubCaller } from '../../auth/githubRateLimit.js';
 import { getAuthenticatedOctokit } from '../../auth/githubAuth.js';
 import { loadMonitoredRepos } from '../../config/configManager.js';
@@ -16,6 +16,7 @@ import {
     epicSyncNotes, startEpicSyncRunner, stopEpicSyncRunner, syncEpicSideOfStatus, undeterminedEpicUpdate, withEpicChildReadContinuation, type EpicSyncNotes,
 } from './pullRequestStatusEpicSync.js';
 import { pullRequestBodyKey as prKey, PullRequestBodyLockLostError, withPullRequestBodyLock } from './pullRequestBodyLock.js';
+import { setPullRequestBodyWriterRuntime } from './pullRequestBodyWriter.js';
 import { decideStatusBodyEdit, recordStatusEdit } from './pullRequestStatusEditPacing.js';
 import { recordPullRequestStatusWrite } from './pullRequestStatusProvenance.js';
 import { observeRateBudget, type RateBudget } from './pullRequestStatusRateBudget.js';
@@ -44,8 +45,6 @@ import {
 import {
     bodyWithStatus,
     extractPullRequestStatusBlock,
-    preservePullRequestStatusBlock,
-    stripPullRequestStatusBlock,
 } from './pullRequestStatusBlock.js';
 import {
     countQueuedPullRequestJobs,
@@ -535,30 +534,7 @@ function schedulePullRequestStatusSyncForCommit(repository: string, sha: string)
 
 // --- Other body writers ---
 
-/**
- * The one way other ProPR code rewrites a pull request body: re-reads the
- * current body under the body lock and carries the status block over, so the
- * writer neither drops nor duplicates it. Skips the PATCH when nothing changes.
- * Without status maintenance in this process the body is written as given.
- */
-export async function updatePullRequestBody<T = { data: { body?: string | null } }>(
-    github: { request: <R = unknown>(route: string, parameters: Record<string, unknown>) => Promise<R> },
-    target: { owner: string; repo: string; pullNumber: number; body: string },
-    options: { preserveStatusBlock?: boolean; redis?: LockRedis | null } = {},
-): Promise<T> {
-    const { owner, repo, pullNumber, body } = target;
-    const patch = (nextBody: string) => github.request<T>('PATCH /repos/{owner}/{repo}/pulls/{pull_number}', { owner, repo, pull_number: pullNumber, body: nextBody });
-    if (!(options.preserveStatusBlock ?? runtimeEnabled)) return await patch(body);
-    const redis = options.redis !== undefined ? options.redis : (runtimeDeps.redis !== undefined ? runtimeDeps.redis : getUltrafixStateRedis());
-    return await withPullRequestBodyLock(`${owner}/${repo}`, pullNumber, redis, async lease => {
-        const current = (await github.request<{ data: { body?: string | null } }>('GET /repos/{owner}/{repo}/pulls/{pull_number}', { owner, repo, pull_number: pullNumber })).data?.body ?? '';
-        const preserved = preservePullRequestStatusBlock(body, current);
-        // The writer's text wins over the block; the next status sync fits the block back in if it can.
-        const next = preserved.length > PR_BODY_MAX_LENGTH ? stripPullRequestStatusBlock(body) : preserved;
-        if (next === current) return { data: { body: current } } as T;
-        await lease.assertHeld();
-        return await patch(next);
-    });
-}
+setPullRequestBodyWriterRuntime(() => ({ enabled: runtimeEnabled, redis: runtimeDeps.redis }));
+export { PullRequestTextChangedError, updatePullRequestBody, type PullRequestBodyUpdate } from './pullRequestBodyWriter.js';
 
 export { initialPullRequestStatusBlock } from './pullRequestStatusInitialBlock.js';

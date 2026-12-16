@@ -9,7 +9,7 @@ import {
     parentScopeFromCommentJob, runWithAgentAdmissionParent, preventWithdrawnJob, getAuthenticatedOctokit, hashTaskAttemptToken, logger, retryConfigs, runWithExecutionAbortSignal, withRetry,
     getBotUsername, getStateManager, TaskStates, ensureGitRepository, createLogFiles, UsageLimitError, recordLLMMetrics,
     loadPrimaryProcessingLabels, loadRepositoryVisualPreviewSettings,
-    refineWorkflowPreviews, repositoryWorkflowPrompt,
+    refineWorkflowPreviews, refreshesPullRequestText, repositoryWorkflowPrompt,
     type CommentJobData, type UnprocessedComment, type JobResult,
 } from '@propr/core';
 import { Redis } from 'ioredis';
@@ -485,7 +485,8 @@ async function executeProcessing(params: ExecuteProcessingParams): Promise<JobRe
 
         const postResult = await handlePostExecution(
             { state, job, taskId, stateManager, context: { ...context, publication }, unprocessedReviewComments: selectedReviewComments, llm, redisClient, prProcessingLockKey: lockKey, prProcessingLockToken: lockToken, visualPreviewSettings, linkedIssue: linkedIssueResult.linkedIssue,
-                reportsBlockers: workflowReportsBlockers(repositoryWorkflow), review: repositoryWorkflow?.config.review },
+                reportsBlockers: workflowReportsBlockers(repositoryWorkflow), review: repositoryWorkflow?.config.review,
+                refreshPullRequestText: refreshesPullRequestText(repositoryWorkflow) },
             taskUrl,
         );
 

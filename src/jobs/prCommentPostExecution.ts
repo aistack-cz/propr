@@ -49,6 +49,7 @@ import { savePublicationCheckpoint } from './prContinuation.js';
 import { followUpWorkHistoryMetadata } from './prCommentPostExecutionHistory.js';
 import { autoAssignFollowUpPullRequest } from './prCommentAutoAssignment.js';
 import { followUpReviewDigestSection } from './reviewDigestLazy.js';
+import { refreshFollowUpPullRequestText, type SavedRefreshSetting } from './followUpPullRequestTextRefresh.js';
 import type { LinkedIssueReference } from '../github/prAutoAssignment.js';
 
 export interface PostExecutionState {
@@ -79,7 +80,7 @@ export interface PostExecutionContext {
 }
 
 /** Serializable inputs needed to finish the originating task after its worktree is gone. */
-export interface PublicationCompletion {
+export interface PublicationCompletion extends SavedRefreshSetting {
     taskId: string;
     instructionCommentIds: number[];
     jobData: CommentJobData;
@@ -119,6 +120,8 @@ export interface PostExecutionParams {
     reportsBlockers?: boolean;
     /** `review` from the run's workflow snapshot. */
     review?: ReviewConfig;
+    /** `pull_request.refresh_description` from the run's workflow; unset (recovery) means on. */
+    refreshPullRequestText?: boolean;
 }
 
 interface UndoContextParams {
@@ -388,7 +391,7 @@ async function publishPostExecution(params: PostExecutionParams, taskUrl: string
             taskId, instructionCommentIds: state.unprocessedComments.map(comment => comment.id),
             jobData: job.data, claudeResult: state.claudeResult, authorsText: state.authorsText,
             unprocessedComments: state.unprocessedComments, startingWorkComment: state.startingWorkComment,
-            unprocessedReviewComments, llm, taskUrl, linkedIssue: params.linkedIssue,
+            unprocessedReviewComments, llm, taskUrl, linkedIssue: params.linkedIssue, refreshPullRequestText: params.refreshPullRequestText !== false,
         });
         await verifyPublishedIntegration(state, context, commitResult);
         requirePartialExecutionChanges(partial, commitResult, terminationReason);
@@ -442,6 +445,8 @@ async function publishPostExecution(params: PostExecutionParams, taskUrl: string
         });
 
         await persistCommitHash(taskId, commitResult?.commitHash, correlatedLogger);
+        // Last: the task is completed and its findings processed before the up-to-60 s model call.
+        await refreshFollowUpPullRequestText(params, { octokit: state.octokit, commitResult, changesSummary, commitMessage });
         return { commitHash: commitResult?.commitHash, partial, ...declinesForLoop(declinedFindings, unresolvedDeclines) };
     } finally {
         await cleanupPostExecutionPreviews(preparedVisualPreview, correlatedLogger);

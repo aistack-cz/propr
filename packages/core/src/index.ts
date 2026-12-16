@@ -206,6 +206,7 @@ export { loadDeferredUpToDateCandidates, settleDeferredUpToDateCandidate, type D
 export * from './webhook/ciFailureFollowup.js';
 export * from './webhook/closedPullRequestCi.js';
 export { retryPendingEpicMergeProgress } from './webhook/epicPRHandler.js';
+export { isEpicPullRequestTitle } from './webhook/planIssueTracking.js';
 export { processWebhookEvent, initializeWebhookHandler, getWebhookDeliveryInterest, SUPPORTED_WEBHOOK_EVENTS } from './webhook/webhookHandler.js';
 export type { WebhookEventType, RepositoryFilter, DetectedIssue, IssueProcessor, CommentProcessor, CommentDeletedHandler, CommentEditedHandler, CheckRunProcessor, WebhookHandlerOptions } from './webhook/webhookHandler.js';
 export { RoutingWebSocketIntakeService } from './intake/RoutingWebSocketIntakeService.js';
@@ -570,6 +571,8 @@ export * from './agents/syntheticRouting.js';
 export { describeAgentTermination, isIncompleteAgentExecution, resolveAgentTerminationReason, taskTerminalReasonForAgentTermination } from './agents/termination.js';
 export { applyRunSummarySelection, selectRunSummary, buildSummaryCandidates, NO_RUN_SUMMARY_TEXT } from './agents/runSummarySelection.js';
 export { generateCommitSubject, buildCommitSubjectPrompt } from './agents/commitSubjectGeneration.js';
+export { revisePullRequestText, buildPullRequestTextPrompt, parsePullRequestTextReply, acceptRevisedTitle, bodyGuardViolation, PULL_REQUEST_TEXT_TIMEOUT_MS, PULL_REQUEST_TEXT_MAX_COMMITS, PULL_REQUEST_TEXT_MAX_FILES } from './agents/pullRequestTextRevision.js';
+export type { PullRequestTextInput, PullRequestTextContext, PullRequestTextReply, BodyGuardViolation } from './agents/pullRequestTextRevision.js';
 export { AgentActivityWatchdog, AGENT_WATCHDOG_MESSAGE_PREFIX, describeAgentWatchdogTrip } from './claude/docker/agentActivityWatchdog.js';
 export type { AgentWatchdogRule, AgentWatchdogSettings, AgentWatchdogTrip } from './claude/docker/agentActivityWatchdog.js';
 export {

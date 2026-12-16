@@ -33,6 +33,8 @@ export interface RepositoryWorkflow {
     on_blocker?: OnBlockerMode;
     /** Review digest settings: `risk_paths` marks more changed paths high risk. */
     review?: ReviewConfig;
+    /** Pull request text settings: `refresh_description: false` keeps the description and title as first written. */
+    pull_request?: { refresh_description?: boolean };
 }
 /** Most `review.risk_paths` globs a policy may list, like `auto_merge.protected_paths`. */
 export const REVIEW_MAX_RISK_PATHS = 200;
@@ -95,6 +97,11 @@ function validateReview(value: unknown): void {
     if (error) invalid(error);
 }
 
+function validatePullRequest(value: unknown): void {
+    const pullRequest = object(value, ['refresh_description'], 'pull_request');
+    if (pullRequest.refresh_description !== undefined && typeof pullRequest.refresh_description !== 'boolean') invalid('pull_request.refresh_description must be a boolean');
+}
+
 function parseWorkflowDocument(source: string): unknown {
     try {
         const document = parseDocument(source, { uniqueKeys: true });
@@ -110,7 +117,7 @@ function parseWorkflowDocument(source: string): unknown {
 export function parseRepositoryWorkflow(source: string): RepositoryWorkflow {
     if (Buffer.byteLength(source) > WORKFLOW_MAX_BYTES) invalid('file exceeds 128 KiB');
     const value = parseWorkflowDocument(source);
-    const config = object(value, ['hooks', 'instructions', 'validation', 'previews', 'limits', 'auto_merge', 'network', 'on_blocker', 'review'], 'workflow');
+    const config = object(value, ['hooks', 'instructions', 'validation', 'previews', 'limits', 'auto_merge', 'network', 'on_blocker', 'review', 'pull_request'], 'workflow');
     if (config.hooks !== undefined) validateHooks(config.hooks);
     if (config.instructions !== undefined) {
         string(config.instructions, 'instructions');
@@ -135,6 +142,7 @@ export function parseRepositoryWorkflow(source: string): RepositoryWorkflow {
         if (error) invalid(error);
     }
     if (config.review !== undefined) validateReview(config.review);
+    if (config.pull_request !== undefined) validatePullRequest(config.pull_request);
     return config as RepositoryWorkflow;
 }
 
@@ -196,6 +204,11 @@ export function refineWorkflowPreviews(settings: VisualPreviewSettings, workflow
 /** Whether the run's workflow asks agents to stop and report a blocker (`on_blocker: report`). */
 export function reportsBlockers(workflow?: Pick<ResolvedRepositoryWorkflow, 'config'> | null): boolean {
     return workflow?.config.on_blocker === 'report';
+}
+
+/** Whether a follow-up that pushes commits may revise the PR text: on unless `pull_request.refresh_description` is explicitly `false`. */
+export function refreshesPullRequestText(workflow?: Pick<ResolvedRepositoryWorkflow, 'config'> | null): boolean {
+    return workflow?.config.pull_request?.refresh_description !== false;
 }
 
 export function repositoryWorkflowPrompt(workflow?: ResolvedRepositoryWorkflow): string {

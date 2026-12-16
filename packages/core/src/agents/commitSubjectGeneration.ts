@@ -11,7 +11,8 @@ import { resolveConfiguredModel } from '../config/configuredModel.js';
 import { runLightweightLLMAnalysis } from '../claude/claudeService.js';
 import logger from '../utils/logger.js';
 
-function withTimeoutRejection<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+/** Rejects when `promise` has not settled within `timeoutMs`; the timer is always cleared. */
+export function withTimeoutRejection<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs}ms`)), timeoutMs);
