@@ -1,7 +1,9 @@
 import { captureApplicationRecord } from '../diagnostics/managedLogRuntime.js';
-import { pino, Logger, LoggerOptions } from 'pino';
+import { diagnosticCredentials, redactRecord } from '../diagnostics/redaction.js';
+import { pino, DestinationStream, Logger, LoggerOptions } from 'pino';
 import { v4 as uuidv4 } from 'uuid';
 import { redactVisualPreviewValue } from '../services/visualPreviewPaths.js';
+import { openServiceLogFile } from './serviceLogFile.js';
 
 const logLevel: string = process.env.LOG_LEVEL ?? 'info';
 
@@ -26,6 +28,33 @@ const baseOptions: LoggerOptions = {
     level: logLevel,
 };
 
+/**
+ * stdout, plus the service's own log file when this process is a long-running
+ * service (see serviceLogFile.ts), so its logs outlive the container. A plain
+ * tee rather than pino.multistream, whose per-stream level would drop debug.
+ */
+function productionDestination(): DestinationStream | undefined {
+    const serviceLog = openServiceLogFile(process.env, process.argv[1], process.cwd());
+    if (!serviceLog) return undefined;
+    const stdout = pino.destination(1);
+    return {
+        write(line: string): void {
+            stdout.write(line);
+            serviceLog.write(redactServiceLogLine(line));
+        },
+    };
+}
+
+/**
+ * The line as the service log file keeps it: credentials redacted as in the
+ * managed diagnostics spool. A line that cannot be redacted is replaced by a
+ * marker instead of being written as it is.
+ */
+export function redactServiceLogLine(line: string): string {
+    return redactRecord(line, 'jsonl', diagnosticCredentials())
+        ?? JSON.stringify({ time: Date.now(), msg: '[log line withheld: could not be redacted]' }) + '\n';
+}
+
 const baseLogger: Logger = process.env.NODE_ENV !== 'production'
     ? pino({
         ...baseOptions,
@@ -40,7 +69,7 @@ const baseLogger: Logger = process.env.NODE_ENV !== 'production'
         },
     })
     : logFileDescriptor === 1
-        ? pino(baseOptions)
+        ? pino(baseOptions, productionDestination())
         : pino(baseOptions, pino.destination(logFileDescriptor));
 
 /**

@@ -102,6 +102,7 @@ docker logs -f propr-api
 Other locations:
 
 - The host `logs/` directory (`PROPR_LOGS_DIR`) is mounted into the service containers at `/usr/src/app/logs`.
+- Service logs are also written to `services/<service>.log` in that directory (`api`, `worker`, `daemon`, `indexing-worker`, or `all-in-one` in the minimal profile), so they survive container restarts, upgrades and `propr start`. Each file rotates at 20 MB and keeps five older files (`.log.1` is the newest, `.log.5` the oldest), about 120 MB per service. Set `PROPR_SERVICE_LOGS=0` in `.env` to write to the container output only.
 - Agent session logs are written under `/tmp/claude-logs` on the host (shared with the worker containers and the agent containers they start), and are surfaced per task in the Web UI task detail view and through the `/api/execution/...` endpoints.
 - Per-LLM-call records are stored in the SQLite `llm_logs` table and shown on the LLM Log page; see [Metrics](./metrics.md).
 - Set `LOG_LEVEL=debug` in `.env` for more verbose service logs.
