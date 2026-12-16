@@ -208,7 +208,7 @@ Not covered: reviewing or scoring a generated plan automatically before it start
 
 ### When The Epic Completes
 
-An epic pull request is created as a draft (or ready for review on a GitHub Free private repository, where drafts are unavailable). When the last issue of the epic is done, ProPR adds the processing label to the epic pull request and then applies the plan's finalization policy, `epicOnComplete`:
+An epic pull request (titled by the [`epic_title` template section](./pr-templates.md#sections)) is created as a draft (or ready for review on a GitHub Free private repository, where drafts are unavailable). When the last issue of the epic is done, ProPR adds the processing label to the epic pull request and then applies the plan's finalization policy, `epicOnComplete`:
 
 | Value | What happens to the epic pull request |
 | --- | --- |

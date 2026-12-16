@@ -14,9 +14,9 @@
  * ◑ half to under three quarters, ◕ three quarters or more but not all.
  * ⚠️ and ✅ are written as for any pull request:
  *
- *     ○ 0/21 [Epic] Plugin system
- *     ◔ 3/21 [Epic] Plugin system
- *     ✅ 21/21 [Epic] Plugin system
+ *     ○ 0/21 feat: Plugin system
+ *     ◔ 3/21 feat: Plugin system
+ *     ✅ 21/21 feat: Plugin system
  *
  * An older epic title with `🔨 N/M` is still read as the working slot, so it
  * is rewritten to its circle on its next status update.

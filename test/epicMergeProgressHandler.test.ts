@@ -539,7 +539,7 @@ test('creates the epic PR on the first child merge and tracks progress on it', a
     epicPrExists = false;
     await handleEpicPRCreationOnMerge(payload, 'test', logger.withCorrelation('test'));
     assert.equal(createdEpicPRs, 1);
-    assert.equal(epicPRCreations[0].title, '[Epic] Big Plan');
+    assert.equal(epicPRCreations[0].title, 'feat: Big Plan');
     assert.equal(epicPRCreations[0].head, EPIC_BRANCH);
     assert.equal(epicPRCreations[0].base, 'main');
 
@@ -560,7 +560,7 @@ test('creates the epic PR without a plan and still tracks progress on it', async
     planIssueRows = [];
     await handleEpicPRCreationOnMerge(payload, 'test', logger.withCorrelation('test'));
     assert.equal(createdEpicPRs, 1);
-    assert.equal(epicPRCreations[0].title, `[Epic] ${EPIC_BRANCH}`);
+    assert.equal(epicPRCreations[0].title, `feat: ${EPIC_BRANCH}`);
     assert.equal(progressRequests.length, 1);
     assert.equal(progressRequests[0].epicPrNumber, 501);
     assert.equal(progressRequests[0].planName, undefined);

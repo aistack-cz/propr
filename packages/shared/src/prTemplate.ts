@@ -25,12 +25,12 @@ export const PR_STATUS_BLOCK_MAX_LENGTH = 512;
 
 /** Section names in the order they appear in a rendered pull request description. */
 export const PR_TEMPLATE_SECTIONS = [
-  'title', 'summary', 'digest', 'run', 'commits', 'files_changed', 'prompt', 'review_guidelines', 'commands', 'trailer',
+  'title', 'epic_title', 'summary', 'digest', 'run', 'commits', 'files_changed', 'prompt', 'review_guidelines', 'commands', 'trailer',
 ] as const;
 export type PrTemplateSection = typeof PR_TEMPLATE_SECTIONS[number];
-export type PrTemplateBodySection = Exclude<PrTemplateSection, 'title'>;
+export type PrTemplateBodySection = Exclude<PrTemplateSection, 'title' | 'epic_title'>;
 export const PR_TEMPLATE_BODY_SECTIONS = PR_TEMPLATE_SECTIONS.filter(
-  (section): section is PrTemplateBodySection => section !== 'title',
+  (section): section is PrTemplateBodySection => section !== 'title' && section !== 'epic_title',
 );
 
 export const PR_TEMPLATE_PLACEHOLDERS = {
@@ -48,6 +48,7 @@ export const PR_TEMPLATE_PLACEHOLDERS = {
   digest: 'Review digest: changed files ranked by risk, validation evidence and diff size; empty when there is no diff',
   session_id: 'Agent session identifier',
   repository: 'owner/repository',
+  plan_name: 'Name of the epic plan (epic pull request titles only; empty elsewhere)',
 } as const;
 export type PrTemplatePlaceholder = keyof typeof PR_TEMPLATE_PLACEHOLDERS;
 export type PrTemplateValues = Record<PrTemplatePlaceholder, string>;
@@ -393,12 +394,12 @@ export function composeWithRepositoryTemplate(pieces: readonly PrBodyPiece[], re
 }
 
 /**
- * Render the title section; an empty result keeps the default title. `redact`
+ * Render the title section (or `epic_title` via `section`); an empty result keeps the default title. `redact`
  * runs on the whole rendered title before truncation, so a secret split by the
  * length limit is still recognized.
  */
-export function composePrTitle(defaultTitle: string, template: ParsedPrTemplate | undefined, values: PrTemplateValues, redact: (text: string) => string = text => text): string {
-  const pattern = template?.sections.title;
+export function composePrTitle(defaultTitle: string, template: ParsedPrTemplate | undefined, values: PrTemplateValues, redact: (text: string) => string = text => text, section: 'title' | 'epic_title' = 'title'): string {
+  const pattern = template?.sections[section];
   if (!pattern?.trim()) return defaultTitle;
   const title = redact(renderPrTemplateSection(pattern, values, 'title')).replace(/\s+/g, ' ').trim();
   if (!title) return defaultTitle;

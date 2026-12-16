@@ -15,7 +15,7 @@ const {
 } = await import('../src/services/pullRequestStatus/pullRequestStatusTitle.js');
 const { classifyPullRequestStatusEdit } = await import('../src/webhook/pullRequestStatusWebhook.js');
 const { processWebhookEvent } = await import('../src/webhook/webhookHandler.js');
-const { isEpicPullRequestTitle } = await import('../src/webhook/planIssueTracking.js');
+const { isEpicPullRequestTitle, isEpicPullRequest } = await import('../src/webhook/planIssueTracking.js');
 const { CHECKS_EXPECTED_WAIT_MS, resetPullRequestCheckWaitForTests } = await import('../src/services/pullRequestStatus/pullRequestStatusCheckWait.js');
 const { NO_CI_GRACE_MS } = await import('../src/webhook/checkRunHelpers.js');
 
@@ -427,6 +427,16 @@ test('[Epic] detection accepts titles with and without the slot', () => {
     for (const slot of ['', '🔨 ', '⚠️❻ ', '⚠ ', '✅❽ ', '🔨 3/5 ', '○ 0/5 ', '◔ 1/5 ', '◑ 3/5 ', '◕ 4/5 ', '⚠️ 4/5 ', '✅ 5/5 ']) assert.equal(isEpicPullRequestTitle(`${slot}[Epic] Plan`), true, slot);
     assert.equal(isEpicPullRequestTitle('Not an [Epic]'), false);
     assert.equal(isEpicPullRequestTitle(null), false);
+});
+
+test('epic pull requests are recognised by branch, or by the legacy title', () => {
+    const repo = { full_name: 'owner/repo' };
+    assert.equal(isEpicPullRequest({ title: 'feat: Plan', head: { ref: '800-epic-plan-branch-x7y', repo } }, 'Owner/Repo'), true);
+    assert.equal(isEpicPullRequest({ title: '◔ 1/5 [Epic] Plan', head: { ref: 'some-branch', repo } }, 'owner/repo'), true);
+    assert.equal(isEpicPullRequest({ title: 'feat: Plan', head: { ref: '42-fix-login', repo } }, 'owner/repo'), false);
+    assert.equal(isEpicPullRequest({ title: null, head: null }, 'owner/repo'), false);
+    // A fork's branch named like an epic branch is not an epic PR.
+    assert.equal(isEpicPullRequest({ title: 'feat: Plan', head: { ref: '800-epic-plan-branch-x7y', repo: { full_name: 'outsider/repo' } } }, 'owner/repo'), false);
 });
 
 // --- A freshly pushed head before its checks exist (#3590) ---

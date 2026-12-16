@@ -3,6 +3,7 @@ import { getAuthenticatedOctokit } from '../auth/githubAuth.js';
 import logger from '../utils/logger.js';
 import { resolvePlanBaseBranch } from './planBaseBranch.js';
 import { initialPullRequestStatusBlock } from './pullRequestStatus/pullRequestStatusInitialBlock.js';
+import { resolveEpicPRTitle } from './epicPRTitle.js';
 import { initialPullRequestTitle } from './pullRequestStatus/pullRequestStatusTitle.js';
 
 type OctokitLike = Awaited<ReturnType<typeof getAuthenticatedOctokit>>;
@@ -298,7 +299,7 @@ export async function ensureEpicPR(options: EnsureEpicPROptions): Promise<EpicPR
       const prResponse = await createEpicPRWithDraftFallback(octokit, {
         owner,
         repo: repoName,
-        title: `[Epic] ${planName}`,
+        title: await resolveEpicPRTitle(octokit, { owner, repo: repoName, targetBranch: baseBranch, planName, branch: branchName }),
         head: branchName,
         base: baseBranch,
         progress: options.issueCount ? { merged: 0, total: options.issueCount } : null,
