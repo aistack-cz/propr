@@ -38,7 +38,7 @@ tail -f logs/services/worker.log   # under PROPR_LOGS_DIR, by default logs/ in t
 ```
 
 - The host `logs/` directory (`PROPR_LOGS_DIR`) is mounted into the service containers at `/usr/src/app/logs`.
-- Service logs are also written to `services/<service>.log` in that directory (`api`, `worker`, `daemon`, `indexing-worker`, or `all-in-one` in the minimal profile), so they survive container restarts, upgrades and `propr start`. Each file rotates at 20 MB and keeps five older files (`.log.1` is the newest, `.log.5` the oldest), about 120 MB per service. Set `PROPR_SERVICE_LOGS=0` in `.env` to write to the container output only.
+- Service logs are also written to `services/<service>.log` in that directory (`api`, `worker`, `daemon`, `indexing-worker`, or `all-in-one` in the minimal profile), so they survive container restarts, upgrades and `propr start`. Each file rotates at 20 MB and keeps five older files (`.log.1` is the newest, `.log.5` the oldest), about 120 MB per service. The files and the `services` directory can be read only by the user the app containers run as, so you may need `sudo` to read them; credentials are redacted from them as in the managed diagnostics spool. Set `PROPR_SERVICE_LOGS=0` in `.env` to write to the container output only.
 - Agent session logs are written under `/tmp/claude-logs` and surfaced per task in the Web UI task detail view.
 - Per-LLM-call records: `propr log list` (`--failed` for failures only), or the LLM Log page; see [Metrics](./metrics.md#the-llm-log-page).
 - Set `LOG_LEVEL=debug` in `.env` for more verbose service logs.

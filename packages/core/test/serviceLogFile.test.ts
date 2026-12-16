@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,6 +28,13 @@ describe('createRotatingLogFile', () => {
         writer.write('one\n');
         writer.write('two\n');
         assert.equal(read(file), 'one\ntwo\n');
+    });
+
+    test('keeps the file and its directory owner-only', () => {
+        const file = join(workspace(), 'services', 'x.log');
+        createRotatingLogFile(file).write('one\n');
+        assert.equal(statSync(file).mode & 0o777, 0o600);
+        assert.equal(statSync(join(file, '..')).mode & 0o777, 0o700);
     });
 
     test('rotates before the line that would exceed the limit', () => {

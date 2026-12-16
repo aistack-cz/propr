@@ -23,6 +23,7 @@ function runService(entryName: string, extraEnv: Record<string, string> = {}): {
         `import logger from ${JSON.stringify(loggerModule)};`,
         'logger.debug("persist probe debug");',
         'logger.info("persist probe info");',
+        'logger.info({ password: "hunter2-secret-value" }, "persist probe secret");',
         '',
     ].join('\n'));
     const environment: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: 'production', LOG_LEVEL: 'debug', ...extraEnv };
@@ -44,6 +45,8 @@ describe('service log persistence', () => {
         const content = readFileSync(file, 'utf8');
         assert.match(content, /persist probe debug/u);
         assert.match(content, /persist probe info/u);
+        assert.match(content, /persist probe secret/u);
+        assert.doesNotMatch(content, /hunter2-secret-value/u);
     });
 
     test('writes no file for an unknown entry', () => {

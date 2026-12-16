@@ -1,4 +1,5 @@
 import { captureApplicationRecord } from '../diagnostics/managedLogRuntime.js';
+import { diagnosticCredentials, redactRecord } from '../diagnostics/redaction.js';
 import { pino, DestinationStream, Logger, LoggerOptions } from 'pino';
 import { v4 as uuidv4 } from 'uuid';
 import { redactVisualPreviewValue } from '../services/visualPreviewPaths.js';
@@ -39,9 +40,19 @@ function productionDestination(): DestinationStream | undefined {
     return {
         write(line: string): void {
             stdout.write(line);
-            serviceLog.write(line);
+            serviceLog.write(redactServiceLogLine(line));
         },
     };
+}
+
+/**
+ * The line as the service log file keeps it: credentials redacted as in the
+ * managed diagnostics spool. A line that cannot be redacted is replaced by a
+ * marker instead of being written as it is.
+ */
+export function redactServiceLogLine(line: string): string {
+    return redactRecord(line, 'jsonl', diagnosticCredentials())
+        ?? JSON.stringify({ time: Date.now(), msg: '[log line withheld: could not be redacted]' }) + '\n';
 }
 
 const baseLogger: Logger = process.env.NODE_ENV !== 'production'

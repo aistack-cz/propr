@@ -53,9 +53,12 @@ export function createRotatingLogFile(
     let disabled = false;
 
     const open = (): number => {
-        fs.mkdirSync(dirname(filePath), { recursive: true });
-        const opened = fs.openSync(filePath, 'a');
+        // Owner-only: lines can carry task details that stdout's container log
+        // keeps root-only on the host, but this directory is a host mount.
+        fs.mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
+        const opened = fs.openSync(filePath, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW, 0o600);
         fd = opened;
+        fs.fchmodSync(opened, 0o600);
         size = fs.fstatSync(opened).size;
         return opened;
     };
